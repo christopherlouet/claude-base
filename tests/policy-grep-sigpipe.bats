@@ -59,7 +59,9 @@ in_pipefail() {
         [ "$status" -eq 1 ] && [[ "$output" == *BLOCKED* ]] \
             || { echo "not denied: $c (status $status)"; printf '%s\n' "$output" | tail -5
                  echo "ARG_MAX=$(getconf ARG_MAX) stack=$(ulimit -s) bash=$BASH_VERSION"
-                 bash -c 'f() { local CMD="$1"; env | awk "{ print length(\$0), substr(\$0, 1, 40) }" | sort -n | tail -4; }; f "$(cat "$1")"' _ "$TEST_DIR/in"
+                 # Builtins only: any exec fails there. Flags, then every
+                 # exported name with its size.
+                 bash -c 'f() { local CMD="$1"; echo "flags=$- shellopts=$SHELLOPTS"; local v; for v in $(compgen -e) _; do echo "exp $v ${#v} $(( ${#v} + 0 )) len=${#!v}"; done; }; f "$(cat "$1")"' _ "$TEST_DIR/in" 2>&1 | while read -r l; do case "$l" in *len=[0-9][0-9][0-9][0-9][0-9]*|flags*) echo "$l";; esac; done
                  false; }
     done
 }
