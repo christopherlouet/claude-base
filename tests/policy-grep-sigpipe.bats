@@ -57,7 +57,10 @@ in_pipefail() {
         in_pipefail "$HOOKS/_policy-dangerous-commands.sh" validate_command
         # Status 1 alone would also be a crash under set -eu: require the verdict.
         [ "$status" -eq 1 ] && [[ "$output" == *BLOCKED* ]] \
-            || { echo "not denied: $c (status $status)"; printf '%s\n' "$output" | tail -5; false; }
+            || { echo "not denied: $c (status $status)"; printf '%s\n' "$output" | tail -5
+                 echo "ARG_MAX=$(getconf ARG_MAX) stack=$(ulimit -s) bash=$BASH_VERSION"
+                 bash -c 'f() { local CMD="$1"; env | awk "{ print length(\$0), substr(\$0, 1, 40) }" | sort -n | tail -4; }; f "$(cat "$1")"' _ "$TEST_DIR/in"
+                 false; }
     done
 }
 
