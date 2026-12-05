@@ -9,8 +9,8 @@ A **personal memory of lessons** that carries across **all your projects** (and 
 - **The store** is `~/.claude/rules/lessons.md`, loaded everywhere (a lesson that only matters for one kind of file can live in a [path-scoped sibling](#lessons-for-one-kind-of-file-path-scoped) instead). It is created the first time you confirm a lesson. Each lesson is a one-line `- ` bullet, optionally grouped under a `## Topic` heading so the file stays readable as it grows.
 - **Recall is automatic.** Claude Code loads everything under `~/.claude/rules/` into *every* project session, so a lesson you confirm once is in context everywhere — no import, no command.
 - **Capture is a human-gated reflex.** After a genuinely instructive moment (a fix that took several attempts, an explicit correction from you, a non-obvious root cause), the assistant proposes **one** short, generalized, sanitized lesson and asks you to keep / edit / discard it. Nothing is stored without your confirmation.
-- **Recurring mistakes are counted, not duplicated.** If the same lesson comes up again, you are offered to bump a `(seen N times)` marker on the existing line instead of adding a second copy — so the most-repeated lessons are easy to spot and prioritize.
-- **It stays small.** The store is loaded into every session, so it is bounded — **4,000 characters** by default, yours to set — see [Why the bound is a character count](#why-the-bound-is-a-character-count) below. When it fills up, you are prompted to prune (`/lessons --prune` reports over-budget, duplicates, and the most-repeated lessons).
+- **Recurring mistakes are recorded, not duplicated.** If the same lesson comes up again, you are offered one line in the [history register](#the-history-register) naming the lesson's `[id]`, instead of a second copy in the store.
+- **It stays small.** The store is loaded into every session, so it is bounded — **4,000 characters** by default, yours to set — see [Why the bound is a character count](#why-the-bound-is-a-character-count) below. When it fills up, you are prompted to prune (`/lessons --prune` reports over-budget, duplicate lessons and reused ids).
 
 ## Why the bound is a character count
 
@@ -19,8 +19,8 @@ never a second target, and never a quota to fill.
 
 A lesson that actually fires carries a one-line principle **plus the two or three exemplars that make
 it recognizable in the moment**. Measured on a real store after three months of use, that averages
-~260 characters, and a lesson that recurs grows longer than one that does not: each bump adds an
-exemplar. So the default of **4,000 characters holds roughly 15 lessons**.
+~260 characters, and a lesson that recurs grows longer than one that does not: each recurrence
+used to add an exemplar. So the default of **4,000 characters holds roughly 15 lessons**.
 
 Compressing below that to fit more in is a false economy: the exemplars are precisely what let you
 recognize the trap when you are in it. A store of twenty abstract one-liners costs the same context
@@ -47,6 +47,55 @@ matches characters for mostly-ASCII text.
 > moved to 4,000 in 2026-09. It is still a starting point, not an optimum: whether a lesson in
 > context actually changes behaviour is the open measurement.
 
+## The history register
+
+The store holds the rule and the one or two exemplars that make it recognizable. What happened each
+time a lesson came back goes to a second file, `~/.claude/lessons-history.md`. It sits **outside
+`rules/`**, so no session loads it, and no budget applies to it. One line per event, appended:
+
+```
+2026-12-05 | empty-check | FAIL | <project> | a head cut the list to 10 lines, "no link found" was concluded | next session
+```
+
+| Field | Values |
+|-------|--------|
+| date | ISO, `YYYY-MM-DD` |
+| id | the lesson's `[id]` in the store, without the brackets |
+| kind | `FAIL` (the error happened with the lesson loaded), `RECALL` (the lesson was applied and paid), `REWRITE` (reworded, split or merged: the count restarts), `?` (cause not found: never guessed) |
+| project | where it happened |
+| what | 140 characters at most, no `|` (it is the separator) |
+| seen by | the session itself, another session, a fresh review, the user |
+
+**Why a register and not a counter.** A `(seen N times)` marker lived in the store. Read back over
+three months on a real store, it had four defects:
+
+- it mixed failures and recalls, so no threshold on it meant anything;
+- a merge of two lessons erased their counts;
+- the cause of a bump could not be found again a few weeks later, for about one bump in three;
+- two sessions bumping the same line raced, and one worked from a stale copy.
+
+On top of that, the budget guard let a bump through but refused a new line. That steered a
+recurrence into the biggest lesson that looked alike, instead of a precise new lesson. An
+appended line fixes all four, and the guard no longer offers that shortcut.
+
+**Reading it.** Count the `FAIL` lines for an id since its latest `REWRITE` line. Three of
+them means the text does not change behaviour: mechanize the lesson (a hook, a test, a skill step),
+or split it by family of error. Do not reword it again. `RECALL` lines with no `FAIL` mean it
+works. A lesson with neither for a long time is a candidate for review, not for deletion. Its age
+proves nothing.
+
+**Ids.** Each lesson in the store starts with a short, stable `[id]` (`- [empty-check] WHEN a check
+answers NOTHING…`), unique across the store and its path-scoped siblings, and never reused. A store
+that still carries `(seen N times)` markers keeps them as frozen history. To move to the register,
+write one line per marked lesson with `?` as kind and the old count in `what`, then drop the marker.
+Do it in a single Write that adds the ids and drops the markers: a marker (~16 bytes) pays for an
+id, but a store with many unmarked lessons still grows by the ids' size. If that takes it over
+budget, the ids are the cost of the format: raise `LESSONS_BUDGET` by that much, once, and write
+down why. `prune-check` reports an id used twice as `DUPID:`.
+
+The register names projects and incidents, so it is as personal as the store: never commit it, and
+sync it only somewhere private.
+
 ## The bound refuses an over-budget write
 
 Reporting `OVER` was not enough: nothing refused the next append, so the one real store drifted
@@ -56,8 +105,9 @@ hold it:
 - **lessons-budget-guard** refuses an Edit, Write or MultiEdit that takes `~/.claude/rules/lessons.md`
   over the budget **and** makes it grow. The capture then has to make room first: merge two
   lessons or drop a superseded one. A write that keeps the size or shrinks it always passes, so a
-  store already over budget can be pruned one edit at a time, and so does a write that changes
-  nothing but `(seen N times)` markers (one per line): bumping a recurring lesson is never refused.
+  store already over budget can be pruned one edit at a time. A `(seen N times)` bump is growth
+  like any other write: a recurrence goes to the [history register](#the-history-register),
+  which neither guard measures.
 - **bash-write-guard** refuses the shell writes to the store it can see: a redirect, `tee`,
   `sed -i`, `cp`/`mv`/`install` or `dd of=` onto the store's path, by any spelling of `~` or
   `$HOME`, relative after a `cd`, or a copy of a `lessons.md` into its directory. A shell write

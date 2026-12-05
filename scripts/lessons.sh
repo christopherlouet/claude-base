@@ -14,11 +14,14 @@
 #                                   prints "OK size/budget" or "OVER size/budget"
 #                                   (non-zero), plus "DUP: <line>" for IDENTICAL
 #                                   lessons (text only: a near-duplicate in other
-#                                   words is the /lessons --prune pass's job) and "RECUR N: <line>" for lessons that
-#                                   carry a "(seen N times)" recurrence marker.
+#                                   words is the /lessons --prune pass's job),
+#                                   "DUPID: <id>" for a leading "[id]" used twice
+#                                   (store plus its lessons-*.md siblings), and
+#                                   "RECUR N: <line>" for lessons still carrying a
+#                                   frozen "(seen N times)" marker.
 #                                   Section-aware: "## " topic headings are never
-#                                   treated as lessons, and "foo" / "foo (seen N
-#                                   times)" dedupe to the same lesson. STORE
+#                                   treated as lessons, and "foo", "[id] foo" and
+#                                   "foo (seen N times)" dedupe to the same lesson. STORE
 #                                   defaults to ~/.claude/rules/lessons.md. BUDGET
 #                                   is the argument, else $LESSONS_BUDGET (set it
 #                                   once in settings.json "env"), else 4000 — a
@@ -74,8 +77,8 @@ cmd_prune_check() {
     [ -f "$store" ] && size=$(wc -c < "$store" | tr -d '[:space:]')
 
     if [ -f "$store" ]; then
-        # Recurrence signal (US-9): surface lessons carrying a "(seen N times)"
-        # marker so the most-repeated ones are easy to spot and prioritize.
+        # Legacy recurrence signal (US-9): surface lessons still carrying a
+        # frozen "(seen N times)" marker; new recurrences go to the register.
         local recur
         recur=$(awk '{
             if (match($0, /\(seen[[:space:]]+[0-9]+[[:space:]]+times\)/)) {
@@ -88,9 +91,9 @@ cmd_prune_check() {
 
         # Duplicate lessons, SECTION- and RECURRENCE-aware: skip "## " topic
         # headings (US-8 — only lessons are deduped, never headings), and
-        # normalize away the list marker and any "(seen N times)" marker so that
-        # "foo" and "foo (seen 2 times)" are the SAME lesson (the user merges
-        # them into one recurrence-bumped line). Reported once each.
+        # normalize away the list marker, a leading "[id]" and any "(seen N times)" marker so that
+        # "foo" and "foo (seen 2 times)" are the SAME lesson (the user keeps
+        # one of them). Reported once each.
         local dups
         dups=$(grep -vE '^[[:space:]]*$' "$store" \
             | grep -vE '^[[:space:]]*#{1,6}[[:space:]]' \
@@ -98,6 +101,7 @@ cmd_prune_check() {
                 disp=$0; sub(/^[[:space:]]+/, "", disp); sub(/[[:space:]]+$/, "", disp)
                 key=tolower(disp)
                 sub(/^[-*+][[:space:]]+/, "", key)
+                sub(/^\[[a-z0-9-]+\][[:space:]]+/, "", key)
                 sub(/[[:space:]]*\(seen[[:space:]]+[0-9]+[[:space:]]+times\)$/, "", key)
                 seen[key]++
                 if (seen[key]==2) print disp
@@ -108,6 +112,18 @@ cmd_prune_check() {
                 printf 'DUP: %s\n' "$d"
             done <<< "$dups"
         fi
+
+        # Reused ids: the history register is keyed on a lesson's leading
+        # "[id]", so one id on two lessons (in the store or a path-scoped
+        # lessons-*.md sibling) would pool their FAILs. Reported once each.
+        local f files=("$store")
+        for f in "$(dirname -- "$store")"/lessons-*.md; do
+            [ -f "$f" ] && files+=("$f")
+        done
+        awk 'match($0, /^[[:space:]]*[-*+][[:space:]]+\[[a-z0-9-]+\]/) {
+                id=substr($0, RSTART, RLENGTH); sub(/^[^[]*\[/, "", id); sub(/\]$/, "", id)
+                if (++n[id]==2) printf "DUPID: %s\n", id
+             }' "${files[@]}" || true
     fi
 
     if [ "$size" -gt "$budget" ]; then
