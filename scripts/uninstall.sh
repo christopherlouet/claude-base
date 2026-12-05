@@ -162,7 +162,7 @@ create_backup() {
 
     # Back up .claude/
     if [[ -d "$TARGET_DIR/.claude" ]]; then
-        cp -r "$TARGET_DIR/.claude" "$backup_dir/"
+        cp -R "$TARGET_DIR/.claude" "$backup_dir/"
     fi
 
     # Back up CLAUDE.md

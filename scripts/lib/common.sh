@@ -320,7 +320,7 @@ copy_dir() {
         return 0
     fi
 
-    cp -r "$src" "$dest"
+    cp -R "$src" "$dest"
 }
 
 # Returns the user-facing CLI name to print in hints / "Use: …" messages.

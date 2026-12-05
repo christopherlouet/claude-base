@@ -35,7 +35,7 @@ gate_budget_init() {
     GATE_SECONDS=$((10#$GATE_SECONDS))
     GATE_START=$SECONDS
     GATE_TIMEOUT_BIN=""
-    if command -v timeout >/dev/null 2>&1; then GATE_TIMEOUT_BIN=timeout
+    if command -v timeout >/dev/null 2>&1; then GATE_TIMEOUT_BIN="timeout"
     elif command -v gtimeout >/dev/null 2>&1; then GATE_TIMEOUT_BIN=gtimeout
     fi
 }

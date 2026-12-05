@@ -98,7 +98,7 @@ if wanted hooks && [ -d "$ROOT/scripts/hooks" ]; then
         # brace group, and demanding whitespace silently demoted a blocking
         # guardrail to advisory. Comment lines are stripped first, so a script
         # that only DOCUMENTS how blocking works is not counted as blocking.
-        if sed 's/#.*//' "$f" | grep -qE '(^|[[:space:]])exit[[:space:]]+2([^0-9]|$)'; then
+        if grep -qE '(^|[[:space:]])exit[[:space:]]+2([^0-9]|$)' < <(sed 's/#.*//' "$f"); then
             kind=blocking
         else
             kind=advisory

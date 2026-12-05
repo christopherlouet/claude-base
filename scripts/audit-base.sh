@@ -124,7 +124,7 @@ audit_skills() {
         local rel_path="${skill_file#"$BASE_DIR"/}"
 
         # Check: frontmatter delimiters
-        if ! head -1 "$skill_file" | grep -q '^---$'; then
+        if ! grep -q '^---$' < <(head -1 "$skill_file"); then
             report_issue "$rel_path" "frontmatter missing (no leading ---)"
             continue
         fi
@@ -171,7 +171,7 @@ audit_agents() {
     while IFS= read -r -d '' agent_file; do
         local rel_path="${agent_file#"$BASE_DIR"/}"
 
-        if ! head -1 "$agent_file" | grep -q '^---$'; then
+        if ! grep -q '^---$' < <(head -1 "$agent_file"); then
             report_issue "$rel_path" "frontmatter missing"
             continue
         fi
@@ -210,7 +210,7 @@ audit_rules() {
         local rel_path="${rule_file#"$BASE_DIR"/}"
 
         # Rules MAY have frontmatter with paths, but it's not required (global rules)
-        if head -1 "$rule_file" | grep -q '^---$'; then
+        if grep -q '^---$' < <(head -1 "$rule_file"); then
             # If frontmatter exists, check paths field
             if ! grep -q '^paths:' "$rule_file" 2>/dev/null; then
                 # Frontmatter without paths is OK (could be other metadata)

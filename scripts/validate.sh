@@ -309,7 +309,7 @@ validate_skills() {
                     local skill_file="$skill_dir/SKILL.md"
                     if [[ -f "$skill_file" ]]; then
                         # Check for YAML frontmatter presence
-                        if head -1 "$skill_file" | grep -q "^---"; then
+                        if grep -q "^---" < <(head -1 "$skill_file"); then
                             ((valid_skills++)) || true
                         fi
                     fi
@@ -369,7 +369,7 @@ validate_agents() {
             add_check 1
             local valid_agents=0
             while IFS= read -r agent_file; do
-                if head -1 "$agent_file" | grep -q "^---"; then
+                if grep -q "^---" < <(head -1 "$agent_file"); then
                     # Check for required fields
                     if grep -q "^name:" "$agent_file" && grep -q "^tools:" "$agent_file"; then
                         ((valid_agents++)) || true
@@ -404,7 +404,7 @@ validate_rules() {
             add_check 1
             local rules_with_paths=0
             while IFS= read -r rule_file; do
-                if head -5 "$rule_file" | grep -q "^paths:"; then
+                if grep -q "^paths:" < <(head -5 "$rule_file"); then
                     ((rules_with_paths++)) || true
                 fi
             done < <(find "$TARGET_DIR/.claude/rules" -name "*.md" -type f 2>/dev/null)
@@ -461,7 +461,7 @@ validate_command_files() {
             fi
 
             # Check for the presence of a title
-            if ! head -1 "$cmd_file" | grep -q "^#"; then
+            if ! grep -q "^#" < <(head -1 "$cmd_file"); then
                 add_warning "$filename has no title (# ...)" "command_files"
                 is_valid=false
             fi
@@ -538,7 +538,7 @@ validate_security() {
     add_check 1
     if [[ -f "$TARGET_DIR/.claude/settings.json" ]]; then
         if grep -q '"deny"' "$TARGET_DIR/.claude/settings.json" 2>/dev/null; then
-            if grep -A10 '"deny"' "$TARGET_DIR/.claude/settings.json" | grep -q "rm -rf"; then
+            if grep -q "rm -rf" < <(grep -A10 '"deny"' "$TARGET_DIR/.claude/settings.json"); then
                 add_success "rm -rf blocked in permissions" "security" 1
             else
                 add_warning "rm -rf is not explicitly blocked" "security"
@@ -564,7 +564,7 @@ validate_coherence() {
         for cmd in $mentioned_commands; do
             local cmd_name="${cmd#/}"
             # Search recursively in subdirectories
-            if find "$TARGET_DIR/.claude/commands" -name "$cmd_name.md" -type f 2>/dev/null | grep -q .; then
+            if [ -n "$(find "$TARGET_DIR/.claude/commands" -name "$cmd_name.md" -type f -print -quit 2>/dev/null)" ]; then
                 ((found++)) || true
             else
                 ((missing++)) || true

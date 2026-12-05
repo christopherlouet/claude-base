@@ -491,7 +491,7 @@ create_backup() {
             # Set BACKUP_DIR even in DRY_RUN so downstream code doesn't break
             echo "$backup_dir"
         else
-            cp -r "$TARGET_DIR/$COMMANDS_SUBDIR" "$backup_dir"
+            cp -R "$TARGET_DIR/$COMMANDS_SUBDIR" "$backup_dir"
             # Message to stderr: stdout must carry ONLY the path so the caller's
             # BACKUP_DIR is a bare directory the summary can test with [[ -d ]].
             success "Backup created: $backup_dir" >&2
@@ -588,12 +588,12 @@ restore_backup() {
         # Create a safety backup before restoring
         local safety_backup
         safety_backup="$TARGET_DIR/$COMMANDS_SUBDIR.pre-restore.$(date +%Y%m%d_%H%M%S)"
-        cp -r "$TARGET_DIR/$COMMANDS_SUBDIR" "$safety_backup"
+        cp -R "$TARGET_DIR/$COMMANDS_SUBDIR" "$safety_backup"
         info "Safety backup: $safety_backup"
     fi
 
     rm -rf "${TARGET_DIR:?}/${COMMANDS_SUBDIR:?}"
-    cp -r "$backup_path" "$TARGET_DIR/$COMMANDS_SUBDIR"
+    cp -R "$backup_path" "$TARGET_DIR/$COMMANDS_SUBDIR"
     success "Restore completed from $(basename "$backup_path")"
 }
 
@@ -1874,7 +1874,7 @@ migrate_foundation_docs_subdir() {
         base="$(basename "$f")"
         if is_foundation_doc "$sub" "$base"; then
             make_dir "$dst"
-            if cp -r "$f" "$dst/"; then
+            if cp -R "$f" "$dst/"; then
                 rm -rf "$f"
                 moved=$((moved + 1))
             fi
@@ -1986,7 +1986,7 @@ upgrade_claude_md() {
     fi
 
     make_dir "$dest_ref"
-    cp -r "$src_ref/"* "$dest_ref/"
+    cp -R "$src_ref/"* "$dest_ref/"
     local ref_count
     ref_count=$(find "$dest_ref" -type f -name "*.md" 2>/dev/null | wc -l | tr -d ' ')
     success ".claude/docs/reference/ copied ($ref_count files)"
