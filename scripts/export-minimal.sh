@@ -161,7 +161,9 @@ if [ -z "$DEST_DIR" ]; then
   parent_of_staging="$(dirname "$STAGING")"
   name_of_staging="$(basename "$STAGING")"
 
-  if tar --version 2>/dev/null | grep -q "GNU tar"; then
+  # Not piped: under pipefail, grep -q closing the pipe early can kill tar with
+  # SIGPIPE and read GNU tar as BSD tar (SC2337).
+  if grep -q "GNU tar" < <(tar --version 2>/dev/null); then
     # GNU tar: --transform renames the root on the fly (no mv, no TOCTOU
     # window). Reproducible options: uid/gid 0, fixed mtime, sort by name.
     tar \
