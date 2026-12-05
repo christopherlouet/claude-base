@@ -109,6 +109,27 @@ blocks_both() {
     blocks_both secret-scan.sh
 }
 
+@test "exported: main-branch-guard still moves a long write off main" {
+    # This guard does not block: it switches to a feature branch before an
+    # edit on main. Fail-open here means the edit lands on main. A regression
+    # guard only: today the hook pipes stdin straight into jq and holds no
+    # copy of the input, so it passes even without its export -n line.
+    skip_if_no_jq
+    command -v git >/dev/null 2>&1 || skip "git missing"
+    local +x repo="$TEST_DIR/repo" env_set branch
+    git init -q -b main "$repo"
+    git -C "$repo" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
+    tool_json Write content 'x' "$repo/f.txt"
+    for env_set in "" "$PLANT"; do
+        git -C "$repo" switch -q main
+        # shellcheck disable=SC2086  # a word list on purpose
+        run bash -c "cd '$repo' && env $env_set bash '$HOOKS/main-branch-guard.sh' < '$TEST_DIR/in.json'"
+        branch=$(git -C "$repo" branch --show-current)
+        [ "$branch" != main ] || { echo "stayed on main with [${env_set:-clean env}] (status $status)"; echo "$output" | tail -3; false; }
+        git -C "$repo" switch -q main && git -C "$repo" branch -q -D "$branch"
+    done
+}
+
 @test "exported: destructive-ops blocks a long DROP TABLE" {
     skip_if_no_jq
     tool_json Bash command "psql -c 'DROP TABLE users'"
@@ -130,41 +151,60 @@ blocks_both() {
 
 # --- structure: derived names, drift guard ------------------------------------
 
-# assigned_names <file> — every name the file assigns, in statement position
-# anywhere on a line: `X=`, `X+=`, after `;`, `&&`, `||`, `!`, `{`, `(`, a
-# case arm's `)`, or a keyword (`if ! X=$(…)`); plus the targets of read and
-# for. A name assigned at column 0 (top level) always counts; one assigned only
-# where it is declared `local` is left to the +x check. IFS and the standard
-# environment are never un-exported.
+# assigned_names <file> — every name the file assigns, wherever: `X=`, `X+=`,
+# `X[i]=` in any statement position (line start, after `;`, `&&`, `||`, `!`,
+# `{`, `(`, a case arm's `)`, a keyword: `if ! X=$(…)`); the targets of read,
+# for, `printf -v`, mapfile/readarray, declare/typeset/local, let and `(( ))`;
+# and `${X:=…}`. Locals count too: a name a function declares local may be a
+# global elsewhere in the file, and un-exporting a local is harmless. IFS and
+# the standard environment are never un-exported.
 assigned_names() {
     local +x f="$1"
     {
         awk '
         /^[ \t]*#/ { next }
         {
-            if (match($0, /^[A-Za-z_][A-Za-z0-9_]*[+]?=/)) {
-                n = substr($0, 1, RLENGTH); sub(/[+]?=$/, "", n); print "T " n
-            }
             t = "; " $0
-            while (match(t, /([;&|{(!)]|[ \t](if|then|do|else|elif|while|until))[ \t]*[A-Za-z_][A-Za-z0-9_]*[+]?=/)) {
+            while (match(t, /([;&|{(!)]|[ \t](if|then|do|else|elif|while|until))[ \t]*[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?[+]?=/)) {
                 m = substr(t, RSTART, RLENGTH); t = substr(t, RSTART + RLENGTH)
                 if (substr(t, 1, 1) == "=") continue
-                sub(/[+]?=$/, "", m); sub(/^.*[^A-Za-z0-9_]/, "", m); print "A " m
+                sub(/(\[[^]]*\])?[+]?=$/, "", m); sub(/^.*[^A-Za-z0-9_]/, "", m); print m
             }
             t = "; " $0
-            while (match(t, /[^A-Za-z0-9_]for[ \t]+[A-Za-z_][A-Za-z0-9_]*[ \t]+in([ \t;]|$)/)) {
+            # for/let in statement position only: "for the" in a message is prose.
+            while (match(t, /([;&|{(!]|[ \t](do|then|else))[ \t]*(for[ \t]+[A-Za-z_][A-Za-z0-9_]*[ \t]+in([ \t;]|$)|let[ \t]+[A-Za-z_][A-Za-z0-9_]*)|[^A-Za-z0-9_]printf[ \t]+-v[ \t]+[A-Za-z_][A-Za-z0-9_]*/)) {
                 m = substr(t, RSTART, RLENGTH); t = substr(t, RSTART + RLENGTH)
-                sub(/^[^A-Za-z0-9_]for[ \t]+/, "", m); sub(/[ \t].*$/, "", m); print "A " m
+                sub(/[ \t]+in([ \t;])?$/, "", m); sub(/^.*[ \t]/, "", m); print m
+            }
+            t = "; " $0
+            while (match(t, /[^A-Za-z0-9_](declare|typeset|local)([ \t]+[-+][a-zA-Z]+)*([ \t]+[A-Za-z_][A-Za-z0-9_]*(=[^ \t;]*)?)+/)) {
+                m = substr(t, RSTART, RLENGTH); t = substr(t, RSTART + RLENGTH)
+                if (m ~ /(declare|typeset)[ \t]+-[a-zA-Z]*[Ffp]/) continue
+                k = split(m, w, /[ \t]+/)
+                for (i = 1; i <= k; i++) if (w[i] !~ /^[-+]/ && w[i] !~ /(declare|typeset|local)$/ && match(w[i], /^[A-Za-z_][A-Za-z0-9_]*/)) print substr(w[i], 1, RLENGTH)
+            }
+            t = "; " $0
+            while (match(t, /[^A-Za-z0-9_](mapfile|readarray)[^;<|&]*/)) {
+                m = substr(t, RSTART, RLENGTH); t = substr(t, RSTART + RLENGTH)
+                sub(/[ \t]+$/, "", m); sub(/^.*[ \t]/, "", m)
+                if (m ~ /^[A-Za-z_][A-Za-z0-9_]*$/) print m
+            }
+            t = $0
+            while (match(t, /\(\([ \t]*[A-Za-z_][A-Za-z0-9_]*[ \t]*([-+*\/%]?=|\+\+|--)/)) {
+                m = substr(t, RSTART, RLENGTH); t = substr(t, RSTART + RLENGTH)
+                sub(/^\(\([ \t]*/, "", m); sub(/[^A-Za-z0-9_].*$/, "", m); print m
+            }
+            t = $0
+            while (match(t, /\$\{[A-Za-z_][A-Za-z0-9_]*:?=/)) {
+                m = substr(t, RSTART, RLENGTH); t = substr(t, RSTART + RLENGTH)
+                sub(/^\$\{/, "", m); sub(/:?=$/, "", m); print m
             }
         }' "$f"
         # read in command position only (not the word in a message).
         grep -vE '^[[:space:]]*#' "$f" \
             | grep -oE '(^|[;|&{(!]|while|until|if|then|do|IFS=[^[:space:]]*)[[:space:]]*read([[:space:]]+-[a-zA-Z]+)*([[:space:]]+[A-Za-z_][A-Za-z0-9_]*)+' \
-            | sed -E 's/^.*read//' | awk '{ for (i = 1; i <= NF; i++) if ($i !~ /^-/) print "A " $i }'
-    } | awk -v locals="$(local_names "$f" | tr '\n' ' ')" '
-        BEGIN { n = split(locals, l, " "); for (i = 1; i <= n; i++) isl[l[i]] = 1 }
-        $1 == "T" || !($2 in isl) { print $2 }' \
-      | LC_ALL=C sort -u | grep -vxE 'IFS|PATH|HOME|LANG|LC_ALL|SHELL' || true
+            | sed -E 's/^.*read//' | awk '{ for (i = 1; i <= NF; i++) if ($i !~ /^-/) print $i }'
+    } | LC_ALL=C sort -u | grep -vxE 'IFS|PATH|HOME|LANG|LC_ALL|SHELL' || true
 }
 
 # local_names <file> — names declared with local, wherever on the line.
@@ -245,6 +285,17 @@ case "$CMD" in a) ARM=1 ;; esac
 f() { local +x ok="$1"; ok=1; }
 TOP=1
 g() { local +x TOP; TOP=2; }
+h() { local +x DATA="$1"; }
+k() { DATA="$INPUT"; }
+printf -v PV '%s' "$INPUT"
+mapfile -t MF <<<"$INPUT"
+readarray RA <<<"$INPUT"
+declare -g DG="$INPUT"
+: "${DEF:=$INPUT}"
+let LET=1
+(( AR = 1 ))
+ARR[0]="$INPUT"
+declare -F ok >/dev/null
 EOF
     cat > "$TEST_DIR/jqread.sh" <<'EOF'
 #!/usr/bin/env bash
@@ -263,7 +314,7 @@ EOF
     run exported_name_gaps "$TEST_DIR/late.sh" "$TEST_DIR/partial.sh" "$TEST_DIR/jqread.sh"
     [[ "$output" == *"late.sh: first statement (line 2) is not export -n"* ]] || false
     [[ "$output" == *"jqread.sh: first statement (line 2) is not export -n"* ]] || false
-    [[ "$output" == *"partial.sh: assigned but not un-exported: AND ARM CMD OR RES SEMI TOP line seg "* ]] || false
+    [[ "$output" == *"partial.sh: assigned but not un-exported: AND AR ARM ARR CMD DATA DEF DG LET MF OR PV RA RES SEMI TOP line ok seg "* ]] || false
     run exportable_locals "$TEST_DIR/locals.sh"
     [ "$(printf '%s\n' "$output" | grep -c .)" -eq 5 ]
     [[ "$output" == *'local h=1'* ]] || false

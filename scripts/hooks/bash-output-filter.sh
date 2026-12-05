@@ -18,7 +18,7 @@ set -u
 # Un-export every name this hook assigns: one the caller's shell exports
 # would carry the tool input into every program run here, and past 128 KB
 # each exec fails (E2BIG). tests/hooks-exported-names.bats derives the list.
-export -n CLEAN CMD EXIT_CODE INPUT KEPT LINE_COUNT NEW_LINES ORIG_LINES OUTPUT SCRIPT_DIR SHORT_CMD THRESHOLD TOTAL TRIMMED 2>/dev/null || true
+export -n CLEAN CMD EXIT_CODE INPUT KEPT LINE_COUNT NEW_LINES ORIG_LINES OUTPUT SCRIPT_DIR SHORT_CMD THRESHOLD TOTAL TRIMMED cmd exit_code output 2>/dev/null || true
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=_hook-helpers.sh

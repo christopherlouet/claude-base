@@ -46,11 +46,12 @@
 
 set -u
 
-# Dependencies missing or not a work tree — nothing to do, quietly.
 # Un-export every name this hook assigns: one the caller's shell exports
 # would carry the tool input into every program run here, and past 128 KB
 # each exec fails (E2BIG). tests/hooks-exported-names.bats derives the list.
-export -n CURRENT EFFECTIVE FROM MESSAGE RESOLVED SCOPE SET TOPLEVEL WRITE_SCOPE 2>/dev/null || true
+export -n CURRENT EFFECTIVE FROM MESSAGE RESOLVED SCOPE SET TOPLEVEL WRITE_SCOPE cd gd 2>/dev/null || true
+
+# Dependencies missing or not a work tree — nothing to do, quietly.
 command -v git >/dev/null 2>&1 || exit 0
 git rev-parse --is-inside-work-tree >/dev/null 2>&1 || exit 0
 
