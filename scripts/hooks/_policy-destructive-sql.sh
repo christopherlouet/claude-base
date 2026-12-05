@@ -43,10 +43,10 @@ fi
 # --- end policy bootstrap ---
 
 check_destructive_command() {
-  local CMD="$1"
+  local +x CMD="$1"
   [ -z "$CMD" ] && return 0
 
-  local CMD_LOWER SCAN
+  local +x CMD_LOWER SCAN
   CMD_LOWER=$(printf '%s' "$CMD" | tr '[:upper:]' '[:lower:]')
 
   # Build the SCAN string the matchers run against, in this order:
@@ -75,7 +75,7 @@ check_destructive_command() {
   # - drop/truncate use [[:space:]]+ so `DROP  TABLE` (irregular whitespace) can't slip past.
   # - `truncate[[:space:]]+[^-[:space:]]` matches SQL `TRUNCATE [TABLE] name` but NOT
   #   coreutils `truncate -s 0 file` (a flag, i.e. a dash, follows the command).
-  if printf '%s' "$SCAN" | grep -qE '(drop[[:space:]]+table|drop[[:space:]]+database|truncate[[:space:]]+[^-[:space:]]|rm -rf .*/uploads|rm -rf .*/media|rm -rf .*/storage|prisma migrate reset|prisma db push --force|--force-reset)'; then
+  if grep -qE '(drop[[:space:]]+table|drop[[:space:]]+database|truncate[[:space:]]+[^-[:space:]]|rm -rf .*/uploads|rm -rf .*/media|rm -rf .*/storage|prisma migrate reset|prisma db push --force|--force-reset)' <<<"$SCAN"; then
     DESTRUCTIVE=1
   fi
 
@@ -84,10 +84,10 @@ check_destructive_command() {
   # test accepts a clause at line start ((^|space)) so a multi-line statement
   # (`DELETE FROM t\nWHERE …`) is not misread as unscoped, and runs on the
   # comment-stripped SCAN so a `-- where` comment cannot fake the scope.
-  if printf '%s' "$SCAN" | grep -qE 'delete[[:space:]]+from[[:space:]]'; then
-    if printf '%s' "$SCAN" | grep -qE 'where[[:space:]]+1[[:space:]]*(=|;|$)'; then
+  if grep -qE 'delete[[:space:]]+from[[:space:]]' <<<"$SCAN"; then
+    if grep -qE 'where[[:space:]]+1[[:space:]]*(=|;|$)' <<<"$SCAN"; then
       DESTRUCTIVE=1
-    elif ! printf '%s' "$SCAN" | grep -qE '(^|[[:space:]])where([[:space:]]|\()'; then
+    elif ! grep -qE '(^|[[:space:]])where([[:space:]]|\()' <<<"$SCAN"; then
       DESTRUCTIVE=1
     fi
   fi
@@ -121,12 +121,12 @@ is_migration_file() {
 # check_migration_content <content> <basename> — destructive DDL
 # (case-insensitive): ALTER ... DROP COLUMN and bare DROP/TRUNCATE.
 check_migration_content() {
-  local CONTENT="$1" base="$2"
+  local +x CONTENT="$1" base="$2"
   [ -z "$CONTENT" ] && return 0
 
   local hit
-  hit=$(printf '%s' "$CONTENT" | grep -inE \
-    'drop[[:space:]]+(table|column|database|schema)|truncate[[:space:]]+(table[[:space:]]+)?[a-z_]|[[:space:]]drop[[:space:]]+column' \
+  hit=$(grep -inE \
+    'drop[[:space:]]+(table|column|database|schema)|truncate[[:space:]]+(table[[:space:]]+)?[a-z_]|[[:space:]]drop[[:space:]]+column' <<<"$CONTENT" \
     2>/dev/null | head -n1 || true)
 
   if [ -n "$hit" ]; then

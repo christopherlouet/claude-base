@@ -38,7 +38,7 @@ Google API key	AIza[0-9A-Za-z_-]{35}
 Private key block	-----BEGIN [A-Z ]*PRIVATE KEY-----'
 
 scan_content_for_secrets() {
-    local CONTENT="$1"
+    local +x CONTENT="$1"
     [ -z "$CONTENT" ] && return 0
 
     local hit_label="" hit_line="" label regex match
@@ -82,7 +82,7 @@ EOF
 # writes nothing. Anything short of a recorded finding fails OPEN — the built-in
 # scan above already covers the high-confidence secrets.
 scan_content_with_gitleaks() {
-    local CONTENT="$1"
+    local +x CONTENT="$1"
     [ -z "$CONTENT" ] && return 0
     command -v gitleaks >/dev/null 2>&1 || return 0
     [ -f .gitleaks.toml ] || return 0

@@ -159,7 +159,7 @@ _pq_advance() {
 }
 
 validate_command() {
-  local CMD="$1"
+  local +x CMD="$1"
   [ -z "$CMD" ] && return 0
 
   # Strip git message / --grep / --file VALUES (the quoted string or next token
@@ -179,7 +179,7 @@ validate_command() {
   # .git/hooks. Telling a heredoc apart with regexes, without a shell parser,
   # leaves one more hole each time. Pass quoted text through a FILE instead
   # (`gh pr create --body-file f`, `git commit -F f`).
-  local CMD_STRIPPED CMD_LOWER CMD_NQ
+  local +x CMD_STRIPPED CMD_LOWER CMD_NQ
   CMD_STRIPPED=$(strip_msg_values "$CMD")
   # Normalize: lowercase, collapse whitespace
   CMD_LOWER=$(printf '%s' "$CMD_STRIPPED" | tr '[:upper:]' '[:lower:]' | tr -s ' ')
@@ -189,7 +189,7 @@ validate_command() {
   CMD_NQ=$(printf '%s' "$CMD_LOWER" | tr -d "\"'")
 
   # === CATEGORY 1: Fork bombs and resource exhaustion ===
-  if echo "$CMD_LOWER" | grep -qE ':\(\)\{.*\|.*&'; then
+  if grep -qE ':\(\)\{.*\|.*&' <<<"$CMD_LOWER"; then
     printf '%s\n' "BLOCKED: Fork bomb detected."
     return 1
   fi
@@ -204,9 +204,9 @@ validate_command() {
   # as `yes '' | consumer`. Command-position anchoring also gives word
   # boundaries for free (`yesterday | wc`, `eyes.txt`).
   local YES_PIPE='(^|[;&|({])[[:space:]]*yes([[:space:]][^|]*)?\|([^|]|$)'
-  if echo "$CMD_LOWER" | grep -qE "(while true|for \(\(;;|$YES_PIPE)"; then
+  if grep -qE "(while true|for \(\(;;|$YES_PIPE)" <<<"$CMD_LOWER"; then
     # Allow if it's a test/watch command
-    if ! echo "$CMD_LOWER" | grep -qE '(jest|vitest|mocha|pytest|watch|poll|retry|timeout)'; then
+    if ! grep -qE '(jest|vitest|mocha|pytest|watch|poll|retry|timeout)' <<<"$CMD_LOWER"; then
       printf '%s\n' "BLOCKED: Potential infinite loop detected."
       printf '%s\n' "Command: $(echo "$CMD" | head -c 200)"
       return 1
@@ -232,17 +232,17 @@ validate_command() {
   # === CATEGORY 3: Disk/filesystem destruction ===
   # mkfs matches its filesystem-specific forms too (`mkfs.ext4`, `mkfs.vfat`), the
   # most common real invocation — the bare `mkfs\s` form missed all of them.
-  if echo "$CMD_LOWER" | grep -qE '(mkfs(\.[a-z0-9]+)?|fdisk|parted|wipefs)\s'; then
+  if grep -qE '(mkfs(\.[a-z0-9]+)?|fdisk|parted|wipefs)\s' <<<"$CMD_LOWER"; then
     printf '%s\n' "BLOCKED: Disk formatting/partitioning operation detected."
     return 1
   fi
   # Device write via of=… regardless of argument order (`dd of=/dev/sda if=…` was
   # a bypass — the previous regex required if= to appear before of=).
-  if echo "$CMD_NQ" | grep -qE 'dd\s+([^&|;]*\s)?of=\s*/dev/(sd|nvme|vd|hd|xvd|mmcblk|loop)'; then
+  if grep -qE 'dd\s+([^&|;]*\s)?of=\s*/dev/(sd|nvme|vd|hd|xvd|mmcblk|loop)' <<<"$CMD_NQ"; then
     printf '%s\n' "BLOCKED: Direct write to device detected (dd)."
     return 1
   fi
-  if echo "$CMD_NQ" | grep -qE '>\s*/dev/(sd|nvme|vd|hd|xvd)'; then
+  if grep -qE '>\s*/dev/(sd|nvme|vd|hd|xvd)' <<<"$CMD_NQ"; then
     printf '%s\n' "BLOCKED: Redirection to block device detected."
     return 1
   fi
@@ -257,30 +257,30 @@ validate_command() {
   # inside a string or message from matching. Scope: the forms a well-meaning
   # agent types; deliberate obfuscation (`$(sudo …)`, `\sudo`) is out of scope —
   # a best-effort anti-accident guard, not an anti-evasion boundary.
-  if echo "$CMD_LOWER" | grep -qE '(^|[;&|])\s*(([a-z_][a-z0-9_]*=[^[:space:]]*|command|exec|env|xargs|nice|nohup|setsid|time|stdbuf|timeout)\s+)*(/[^[:space:]]*/)?sudo(\s|$)'; then
+  if grep -qE '(^|[;&|])\s*(([a-z_][a-z0-9_]*=[^[:space:]]*|command|exec|env|xargs|nice|nohup|setsid|time|stdbuf|timeout)\s+)*(/[^[:space:]]*/)?sudo(\s|$)' <<<"$CMD_LOWER"; then
     printf '%s\n' "BLOCKED: Privilege escalation (sudo). Operate without root privileges."
     return 1
   fi
-  if echo "$CMD_LOWER" | grep -qE '(passwd|visudo|usermod|useradd|userdel|groupmod)\s'; then
+  if grep -qE '(passwd|visudo|usermod|useradd|userdel|groupmod)\s' <<<"$CMD_LOWER"; then
     printf '%s\n' "BLOCKED: System user/group modification detected."
     return 1
   fi
 
   # === CATEGORY 5: Network reconnaissance (outside pentest context) ===
-  if echo "$CMD_LOWER" | grep -qE '(nmap|masscan|zmap)\s'; then
+  if grep -qE '(nmap|masscan|zmap)\s' <<<"$CMD_LOWER"; then
     printf '%s\n' "BLOCKED: Network scanning tool detected. Authorize with SKIP_COMMAND_VALIDATOR=1 for a pentest context."
     return 1
   fi
 
   # === CATEGORY 6: System service manipulation ===
-  if echo "$CMD_LOWER" | grep -qE 'systemctl\s+(stop|disable|mask|restart)\s'; then
+  if grep -qE 'systemctl\s+(stop|disable|mask|restart)\s' <<<"$CMD_LOWER"; then
     # Allow restart of dev services
-    if ! echo "$CMD_LOWER" | grep -qE '(docker|nginx|postgresql|mysql|redis|node)'; then
+    if ! grep -qE '(docker|nginx|postgresql|mysql|redis|node)' <<<"$CMD_LOWER"; then
       printf '%s\n' "BLOCKED: System service manipulation detected."
       return 1
     fi
   fi
-  if echo "$CMD_LOWER" | grep -qE 'kill\s+-9\s+(1|init|systemd)'; then
+  if grep -qE 'kill\s+-9\s+(1|init|systemd)' <<<"$CMD_LOWER"; then
     printf '%s\n' "BLOCKED: Attempt to kill the init process."
     return 1
   fi
@@ -294,7 +294,7 @@ validate_command() {
   # directory alone was refused while the same directory listed after another was
   # not. Bounded by [^;|&]* so a match cannot reach across a command separator.
   # Runs on the dequoted command so a quoted protected path is caught.
-  if echo "$CMD_NQ" | grep -qE 'rm\s+([^;|&]*\s)?/(etc|boot|sys|proc|usr/lib|lib|s?bin)\b'; then
+  if grep -qE 'rm\s+([^;|&]*\s)?/(etc|boot|sys|proc|usr/lib|lib|s?bin)\b' <<<"$CMD_NQ"; then
     printf '%s\n' "BLOCKED: Deletion in a protected system directory."
     return 1
   fi
@@ -304,7 +304,7 @@ validate_command() {
   # slipped through while `/usr/lib` was blocked.
   # /root is root's own home: a leaf like /usr rather than a container, so it
   # belongs to the bare-root rule and not to the home rule below.
-  if echo "$CMD_NQ" | grep -qE 'rm\s+([^;|&]*\s)?/(usr|var|opt|root)/?(\s|$)'; then
+  if grep -qE 'rm\s+([^;|&]*\s)?/(usr|var|opt|root)/?(\s|$)' <<<"$CMD_NQ"; then
     printf '%s\n' "BLOCKED: Deletion of a system tree root (/usr, /var, /opt or /root)."
     return 1
   fi
@@ -329,7 +329,7 @@ validate_command() {
   # capitalised `/Users` in the pattern can never match. (The test for the macOS
   # form is what caught it; the Linux cases passed and hid it.)
   #
-  if echo "$CMD_NQ" | grep -qE 'rm\s+([^;|&]*\s)?/(home|users)(/[^/[:space:];|&]+)?/?\*?(\s|$)'; then
+  if grep -qE 'rm\s+([^;|&]*\s)?/(home|users)(/[^/[:space:];|&]+)?/?\*?(\s|$)' <<<"$CMD_NQ"; then
     printf '%s\n' "BLOCKED: Deletion of a home directory."
     return 1
   fi
@@ -346,7 +346,7 @@ validate_command() {
   # so `$HOME_BUILD_DIR` is not one either, while `rm -rf ~;` and `(rm -rf ~)`
   # are. `rm` must be a word of its own (`\rm` and `/bin/rm` still are), or
   # `terraform fmt ~` would read as a home deletion.
-  if echo "$CMD_NQ" | grep -qE '(^|[^a-z0-9_.-])rm\s+([^;|&]*\s)?(~[a-z0-9_.-]*|\$home|\$\{home(:[?-][^}]*)?\})/?\*?(\s|[;&|)]|$)'; then
+  if grep -qE '(^|[^a-z0-9_.-])rm\s+([^;|&]*\s)?(~[a-z0-9_.-]*|\$home|\$\{home(:[?-][^}]*)?\})/?\*?(\s|[;&|)]|$)' <<<"$CMD_NQ"; then
     printf '%s\n' "BLOCKED: Deletion of a home directory."
     return 1
   fi
@@ -365,21 +365,21 @@ validate_command() {
   # used to slip through, caught only by the native deny Bash(rm -rf /*:*) until
   # that rule was dropped (2026-09-25). The glob shapes are `/*`, `//*`, `/*/`,
   # `/.*` and a brace list such as `/{*,.*}`.
-  if echo "$CMD_NQ" | grep -qE 'rm\s+([^;|&]*\s)?/+(\*|\.\*|\{[^}/]*\})?/?(\s|[;&|)]|$)'; then
+  if grep -qE 'rm\s+([^;|&]*\s)?/+(\*|\.\*|\{[^}/]*\})?/?(\s|[;&|)]|$)' <<<"$CMD_NQ"; then
     printf '%s\n' "BLOCKED: Deletion of the filesystem root."
     return 1
   fi
-  if echo "$CMD_LOWER" | grep -qE '(chmod|chown)\s.*/(etc|boot|sys|proc|usr)\b'; then
+  if grep -qE '(chmod|chown)\s.*/(etc|boot|sys|proc|usr)\b' <<<"$CMD_LOWER"; then
     printf '%s\n' "BLOCKED: Permission change on a system directory."
     return 1
   fi
 
   # === CATEGORY 8: Environment/secret exfiltration ===
-  if echo "$CMD_LOWER" | grep -qE 'cat\s+.*\.(env|pem|key|cert)\s*\|.*(curl|wget|nc |netcat)'; then
+  if grep -qE 'cat\s+.*\.(env|pem|key|cert)\s*\|.*(curl|wget|nc |netcat)' <<<"$CMD_LOWER"; then
     printf '%s\n' "BLOCKED: Potential secret exfiltration detected."
     return 1
   fi
-  if echo "$CMD_LOWER" | grep -qE 'env\s*\|.*(curl|wget|nc |netcat)'; then
+  if grep -qE 'env\s*\|.*(curl|wget|nc |netcat)' <<<"$CMD_LOWER"; then
     printf '%s\n' "BLOCKED: Environment variable exfiltration detected."
     return 1
   fi
@@ -412,7 +412,7 @@ validate_command() {
     local _git_commit='git[[:space:]]+(-[^[:space:]]+[[:space:]]+([^-][^[:space:]]*[[:space:]]+)?)*commit([[:space:]]|$)'
     local _nv_hit="" _seg _segf _segq
     while IFS= read -r _seg; do
-      echo "$_seg" | grep -qiE "$_git_cp" || continue
+      grep -qiE "$_git_cp" <<<"$_seg" || continue
       # Message VALUES were already removed by the global multiline-aware strip
       # when the shared helper is present; re-stripping here would misread the
       # token AFTER a now-value-less -m (e.g. a real --no-verify) as its value
@@ -426,7 +426,7 @@ validate_command() {
           | sed -E "s/[[:space:]](--message|--file|-F)([[:space:]]+|=)('[^']*'|\"[^\"]*\"|[^[:space:]]+)//g")
       fi
       # --no-verify, tolerating git's unambiguous-abbreviation (--no-veri, --no-ver…).
-      if echo "$_segf" | grep -qiE '(^|[[:space:]])--no-ver[a-z]*([[:space:]=]|$)'; then
+      if grep -qiE '(^|[[:space:]])--no-ver[a-z]*([[:space:]=]|$)' <<<"$_segf"; then
         _nv_hit="verify"; break
       fi
       # Short -n (no-verify) on commit only. Standalone -n on the stripped flags; a
@@ -436,9 +436,9 @@ validate_command() {
       # segment) keeps a ` -n ` inside a commit MESSAGE from false-matching, since a
       # real short-flag cluster is never quoted while message text is.
       _segq=$(printf '%s' "$_seg" | sed -E "s/'[^']*'//g; s/\"[^\"]*\"//g")
-      if echo "$_seg" | grep -qiE "$_git_commit"; then
-        if echo "$_segf" | grep -qE '(^|[[:space:]])-n([[:space:]]|$)' \
-           || echo "$_segq" | grep -qE '(^|[[:space:]])-[a-z]*n[a-z]*([[:space:]]|$)'; then
+      if grep -qiE "$_git_commit" <<<"$_seg"; then
+        if grep -qE '(^|[[:space:]])-n([[:space:]]|$)' <<<"$_segf" \
+           || grep -qE '(^|[[:space:]])-[a-z]*n[a-z]*([[:space:]]|$)' <<<"$_segq"; then
           _nv_hit="n"; break
         fi
       fi

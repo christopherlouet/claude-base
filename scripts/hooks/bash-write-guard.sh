@@ -60,6 +60,9 @@ fi
 [ -f "$_dir/_lessons-store.sh" ] && . "$_dir/_lessons-store.sh"
 
 command -v jq >/dev/null 2>&1 || exit 0
+# A name the user's shell exports would pass the whole tool input to every
+# program this hook runs: past 128 KB the exec fails (E2BIG). Unexport them.
+export -n INPUT CMD CONTENT FILE 2>/dev/null || true
 CMD=$(cat 2>/dev/null | jq -r '.tool_input.command // empty' 2>/dev/null || true)
 [ -z "$CMD" ] && exit 0
 
@@ -73,7 +76,7 @@ BRANCH=""
 command -v git >/dev/null 2>&1 && BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)
 
 # The command's last `cd`, for a relative target reached after it (case 4).
-CD_DIR=$(printf '%s\n' "$CMD" | grep -oE '(^|[;&|(]|[[:space:]])cd[[:space:]]+[^;&|()[:space:]]+' \
+CD_DIR=$(grep -oE '(^|[;&|(]|[[:space:]])cd[[:space:]]+[^;&|()[:space:]]+' <<<"$CMD" \
   | tail -n 1 | sed -E 's/^.*cd[[:space:]]+//' | tr -d "\"'" || true)
 [ -n "$CD_DIR" ] && declare -F lessons_expand_path >/dev/null 2>&1 && CD_DIR=$(lessons_expand_path "$CD_DIR")
 

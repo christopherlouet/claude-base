@@ -36,7 +36,7 @@ if command -v claude >/dev/null 2>&1; then
 fi
 
 # Extract the first MAJOR.MINOR.PATCH triple, if any
-SEMVER=$(printf '%s' "$VERSION_OUTPUT" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)
+SEMVER=$(grep -oE '[0-9]+\.[0-9]+\.[0-9]+' <<<"$VERSION_OUTPUT" | head -1)
 
 if [ -z "$SEMVER" ]; then
     # Garbage or no claude binary — silent fallback
