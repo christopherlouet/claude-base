@@ -16,6 +16,10 @@
 
 set -u
 
+# Un-export every name this hook assigns: one the caller's shell exports
+# would carry the tool input into every program run here, and past 128 KB
+# each exec fails (E2BIG). tests/hooks-exported-names.bats derives the list.
+export -n MAJOR MINOR MIN_MAJOR MIN_MINOR MIN_PATCH PATCH SCRIPT_DIR SEMVER VERSION_OUTPUT 2>/dev/null || true
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=_hook-helpers.sh
 source "$SCRIPT_DIR/_hook-helpers.sh"

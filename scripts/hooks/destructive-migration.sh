@@ -23,7 +23,7 @@ set -euo pipefail
 # Un-export every name this hook assigns: one the caller's shell exports
 # would carry the tool input into every program run here, and past 128 KB
 # each exec fails (E2BIG). tests/hooks-exported-names.bats derives the list.
-export -n CONTENT _dir FILE INPUT 2>/dev/null || true
+export -n CONTENT FILE INPUT _dir _reason 2>/dev/null || true
 
 [ "${SKIP_DESTRUCTIVE_CHECK:-0}" = "1" ] && exit 0
 

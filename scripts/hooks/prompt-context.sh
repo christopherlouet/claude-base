@@ -17,7 +17,7 @@ set -u
 # Un-export every name this hook assigns: one the caller's shell exports
 # would carry the tool input into every program run here, and past 128 KB
 # each exec fails (E2BIG). tests/hooks-exported-names.bats derives the list.
-export -n BRANCH candidate DEFAULT_REMOTE_BRANCH DIFF_STAT DRIFT_COUNT DRIFT_WARN FEEDBACK_HINT IN_GIT INPUT LOC_CHANGED MEMORY_FILE MEMORY_SNIPPET PROJECT_DIR PROMPT PROMPT_LOWER PRS_AWAITING SESSION_ID STATUS_SHORT TRIMMED VENDOR_HINT VPREC_HELPER _vprec_key _vprec_marker 2>/dev/null || true
+export -n BRANCH DEFAULT_REMOTE_BRANCH DIFF_STAT DRIFT_COUNT DRIFT_WARN FEEDBACK_HINT INPUT IN_GIT LOC_CHANGED MEMORY_FILE MEMORY_SNIPPET PROJECT_DIR PROMPT PROMPT_LOWER PRS_AWAITING SESSION_ID STATUS_SHORT TRIMMED VENDOR_HINT VPREC_HELPER _vprec_key _vprec_marker candidate s 2>/dev/null || true
 
 # Quick bail-outs
 [ "${SKIP_PROMPT_CONTEXT:-0}" = "1" ] && exit 0
