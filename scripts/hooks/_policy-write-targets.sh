@@ -116,22 +116,22 @@ EOF
   targets=$(
     {
       # redirections: >, >>, &>, 2>  (fd-dup >&N produces no file token)
-      printf '%s\n' "$CMD_UQ" | grep -oE '[0-9]*&?>>?[[:space:]]*[^[:space:]<>|&;()]+' \
+      grep -oE '[0-9]*&?>>?[[:space:]]*[^[:space:]<>|&;()]+' <<<"$CMD_UQ" \
         | sed -E 's/^[0-9]*&?>>?[[:space:]]*//'
       # tee [-opts] file...
-      printf '%s\n' "$CMD_UQ" | grep -oE '(^|[[:space:]|&;(])tee([[:space:]]+-[a-zA-Z]+)*([[:space:]]+[^<>|&;()]+)' \
+      grep -oE '(^|[[:space:]|&;(])tee([[:space:]]+-[a-zA-Z]+)*([[:space:]]+[^<>|&;()]+)' <<<"$CMD_UQ" \
         | sed -E 's/^.*tee([[:space:]]+-[a-zA-Z]+)*[[:space:]]+//' | tr ' ' '\n'
       # sed -i / --in-place … <file>  (best-effort: last token of the invocation)
-      printf '%s\n' "$CMD_UQ" | grep -oE '(^|[[:space:]|&;(])sed[[:space:]]+[^|&;()]*(-i[a-zA-Z0-9.]*|--in-place[=a-zA-Z0-9.]*)[[:space:]][^|&;()]+' \
+      grep -oE '(^|[[:space:]|&;(])sed[[:space:]]+[^|&;()]*(-i[a-zA-Z0-9.]*|--in-place[=a-zA-Z0-9.]*)[[:space:]][^|&;()]+' <<<"$CMD_UQ" \
         | awk '{ print $NF }'
       # cp / mv / install [opts] SRC… DEST  (DEST = last token) — the common
       # copy verbs are just as capable of clobbering an existing .env / config.
       # Runs on the PM-install-neutralized copy (see CMD_UQ_CPMV above).
-      printf '%s\n' "$CMD_UQ_CPMV" | grep -oE '(^|[[:space:]|&;(])(cp|mv|install)([[:space:]]+-[a-zA-Z0-9=]+)*([[:space:]]+[^<>|&;()[:space:]]+)+' \
+      grep -oE '(^|[[:space:]|&;(])(cp|mv|install)([[:space:]]+-[a-zA-Z0-9=]+)*([[:space:]]+[^<>|&;()[:space:]]+)+' <<<"$CMD_UQ_CPMV" \
         | awk '{ print $NF }'
       # dd of=FILE  (device targets are handled by the dangerous-commands core;
       # this catches `dd if=/dev/zero of=.env` clobbering a plain secrets file).
-      printf '%s\n' "$CMD_UQ" | grep -oE '(^|[[:space:]])of=[^[:space:]<>|&;()]+' \
+      grep -oE '(^|[[:space:]])of=[^[:space:]<>|&;()]+' <<<"$CMD_UQ" \
         | sed -E 's/^[[:space:]]*of=//'
     } 2>/dev/null | sed '/^[[:space:]]*$/d'
   )

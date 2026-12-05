@@ -51,7 +51,7 @@ fi
 # substring match both over-blocked read-only commands (`git log --grep "git
 # commit"`) and MISSED the `git -c … commit` bypass form.
 is_git_commit_command() {
-  printf '%s' "$1" | grep -qE '(^|[;&|])[[:space:]]*git([[:space:]]+-[a-zA-Z]+([[:space:]]+[^[:space:]]+)?)*[[:space:]]+commit([[:space:]]|$)'
+  grep -qE '(^|[;&|])[[:space:]]*git([[:space:]]+-[a-zA-Z]+([[:space:]]+[^[:space:]]+)?)*[[:space:]]+commit([[:space:]]|$)' <<<"$1"
 }
 
 # `git [global-opts] push` in COMMAND position: start of a line/segment or
@@ -70,5 +70,5 @@ is_git_push_command() {
 # Still deliberately scoped (the build is expensive) and matches "deploy" as a
 # verb/subcommand, so `npm run build` and other non-deploy commands don't fire.
 is_deploy_command() {
-  printf '%s' "$1" | grep -qiE '(^|[[:space:]&|;])((npm|yarn|pnpm)[[:space:]]+(run[[:space:]]+)?deploy|(vercel|netlify|wrangler|serverless|sls|flyctl|fly|firebase|eas|kamal|dokku)[[:space:]]+([^&|;]*[[:space:]])?deploy|make[[:space:]]+([^&|;]*[[:space:]])?deploy|(\./)?deploy\.sh)'
+  grep -qiE '(^|[[:space:]&|;])((npm|yarn|pnpm)[[:space:]]+(run[[:space:]]+)?deploy|(vercel|netlify|wrangler|serverless|sls|flyctl|fly|firebase|eas|kamal|dokku)[[:space:]]+([^&|;]*[[:space:]])?deploy|make[[:space:]]+([^&|;]*[[:space:]])?deploy|(\./)?deploy\.sh)' <<<"$1"
 }

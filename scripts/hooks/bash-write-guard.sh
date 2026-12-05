@@ -73,7 +73,7 @@ BRANCH=""
 command -v git >/dev/null 2>&1 && BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)
 
 # The command's last `cd`, for a relative target reached after it (case 4).
-CD_DIR=$(printf '%s\n' "$CMD" | grep -oE '(^|[;&|(]|[[:space:]])cd[[:space:]]+[^;&|()[:space:]]+' \
+CD_DIR=$(grep -oE '(^|[;&|(]|[[:space:]])cd[[:space:]]+[^;&|()[:space:]]+' <<<"$CMD" \
   | tail -n 1 | sed -E 's/^.*cd[[:space:]]+//' | tr -d "\"'" || true)
 [ -n "$CD_DIR" ] && declare -F lessons_expand_path >/dev/null 2>&1 && CD_DIR=$(lessons_expand_path "$CD_DIR")
 

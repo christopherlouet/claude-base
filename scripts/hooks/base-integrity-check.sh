@@ -58,7 +58,7 @@ if ! OUTPUT=$("$VALIDATE" 2>&1); then
         echo "  $FILE_PATH"
         echo ""
         echo "Summary:"
-        printf '%s\n' "$OUTPUT" | grep -E "(inconsistencies|expected|found)" | head -5
+        grep -E "(inconsistencies|expected|found)" <<<"$OUTPUT" | head -5
         echo ""
         echo "Run './scripts/validate-counts.sh' for the details and update the affected files before committing."
     } | jq -Rs '{hookSpecificOutput: {hookEventName: "PostToolUse", additionalContext: .}}' 2>/dev/null || true

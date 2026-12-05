@@ -497,7 +497,7 @@ validate_input() {
         return 1
     fi
 
-    if ! echo "$input" | grep -qE "$pattern"; then
+    if ! grep -qE "$pattern" <<<"$input"; then
         echo "Error: ${field_name} does not match expected format" >&2
         return 1
     fi
@@ -1081,12 +1081,12 @@ hook_command_uses_legacy_contract() {
     # Modern hooks read their JSON payload from stdin. Anchor on real stdin-read
     # idioms — NOT a bare "jq" (which can sit in a comment or a string and does
     # not by itself prove the input came from stdin).
-    if printf '%s' "$code" | grep -qE '\$\(cat\b|/dev/stdin|mapfile\b|readarray\b'; then
+    if grep -qE '\$\(cat\b|/dev/stdin|mapfile\b|readarray\b' <<<"$code"; then
         return 1
     fi
     # No stdin read, yet pulls the payload from a TOOL_* (or CLAUDE_TOOL_*) env
     # var → legacy contract that will silently no-op.
-    if printf '%s' "$code" | grep -qE '\$\{?(CLAUDE_)?TOOL_(INPUT|CONTENT|FILE_PATH|FILE|NAME)\b'; then
+    if grep -qE '\$\{?(CLAUDE_)?TOOL_(INPUT|CONTENT|FILE_PATH|FILE|NAME)\b' <<<"$code"; then
         return 0
     fi
     return 1
@@ -1178,7 +1178,7 @@ detect_security_drift() {
                 [ -z "$cmd" ] && continue
                 if hook_command_uses_legacy_contract "$cmd"; then n=$((n + 1)); fi
                 # Every scripts/hooks/NAME.sh the command names must exist on disk.
-                for ref in $(printf '%s' "$cmd" | grep -oE 'scripts/hooks/[A-Za-z0-9_-]+\.sh' | sort -u); do
+                for ref in $(grep -oE 'scripts/hooks/[A-Za-z0-9_-]+\.sh' <<<"$cmd" | sort -u); do
                     if [ ! -f "$target/$ref" ]; then
                         printf 'hook-missing-script: the %s hook runs %s, which is not on disk — it exits 127 on every invocation: a silent no-op, or, under onFailure "block", a refusal of every matching call (Claude Code 2.1.295+); re-sync with `update --hook-scripts`\n' "$ev" "$(basename "$ref")"
                         count=$((count + 1))
