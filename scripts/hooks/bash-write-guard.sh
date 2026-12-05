@@ -60,6 +60,9 @@ fi
 [ -f "$_dir/_lessons-store.sh" ] && . "$_dir/_lessons-store.sh"
 
 command -v jq >/dev/null 2>&1 || exit 0
+# A name the user's shell exports would pass the whole tool input to every
+# program this hook runs: past 128 KB the exec fails (E2BIG). Unexport them.
+export -n INPUT CMD CONTENT FILE 2>/dev/null || true
 CMD=$(cat 2>/dev/null | jq -r '.tool_input.command // empty' 2>/dev/null || true)
 [ -z "$CMD" ] && exit 0
 

@@ -34,8 +34,13 @@ long_input() {
 
 # in_pipefail <file to source> <function> — call it on $TEST_DIR/in the way the
 # hooks run: sourced under set -euo pipefail.
+#
+# The caller's shell EXPORTS the names the guards use (CI runners export CMD).
+# In bash a local shadowing an exported name is exported too, so without
+# `local +x` the whole input rides into every exec and fails it (E2BIG).
 in_pipefail() {
-    run bash -c "set -euo pipefail; . '$1'; $2 \"\$(cat '$TEST_DIR/in')\""
+    run env CMD=x CONTENT=x INPUT=x FILE=x \
+        bash -c "set -euo pipefail; . '$1'; $2 \"\$(cat '$TEST_DIR/in')\""
 }
 
 @test "sigpipe: the filler is past the pipe buffer (control)" {
@@ -46,8 +51,21 @@ in_pipefail() {
     skip_if_no_jq
     long_input "sudo rm -rf /tmp/x"
     jq -n --rawfile c "$TEST_DIR/in" '{tool_name:"Bash", tool_input:{command:$c}}' > "$TEST_DIR/input.json"
-    run bash -c "bash '$HOOKS/command-validator.sh' < '$TEST_DIR/input.json' >/dev/null 2>&1"
+    run bash -c "env CMD=x INPUT=x bash '$HOOKS/command-validator.sh' < '$TEST_DIR/input.json' 2>&1"
     [ "$status" -eq 2 ]
+    [[ "$output" == *BLOCKED* ]] || false
+}
+
+@test "sigpipe: secret-scan blocks a key in a long write when the shell exports INPUT" {
+    # Exported INPUT made jq fail E2BIG, CONTENT came back empty, and the
+    # hook exited 0: a long file holding a key was written unscanned.
+    skip_if_no_jq
+    # A fake key, assembled at run time so this file holds none.
+    long_input "aws_key = AKIA$(printf 'Q%.0s' 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6)"
+    jq -n --rawfile c "$TEST_DIR/in" '{tool_name:"Write", tool_input:{file_path:"x.txt", content:$c}}' > "$TEST_DIR/input.json"
+    run bash -c "env INPUT=x CONTENT=x bash '$HOOKS/secret-scan.sh' < '$TEST_DIR/input.json' 2>&1"
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"AWS access key"* ]] || false
 }
 
 @test "sigpipe: dangerous-commands policy denies long sudo, passwd, mkfs, systemctl stop" {
@@ -57,16 +75,7 @@ in_pipefail() {
         in_pipefail "$HOOKS/_policy-dangerous-commands.sh" validate_command
         # Status 1 alone would also be a crash under set -eu: require the verdict.
         [ "$status" -eq 1 ] && [[ "$output" == *BLOCKED* ]] \
-            || { echo "not denied: $c (status $status)"; printf '%s\n' "$output" | tail -5
-                 echo "ARG_MAX=$(getconf ARG_MAX) stack=$(ulimit -s) bash=$BASH_VERSION"
-                 # Which statement poisons the next exec: the local, $_, or $1?
-                 bash -c '
-                   a() { local CMD="$1"; /bin/true 2>/dev/null && echo "A local-then-exec ok" || echo "A local-then-exec FAIL"; }
-                   b() { local CMD="$1"; :; /bin/true 2>/dev/null && echo "B colon-reset ok" || echo "B colon-reset FAIL"; }
-                   c() { local CMD; CMD=$1; /bin/true 2>/dev/null && echo "C split-assign ok" || echo "C split-assign FAIL"; }
-                   d() { /bin/true 2>/dev/null && echo "D no-local ok" || echo "D no-local FAIL"; }
-                   x=$(cat "$1"); a "$x"; b "$x"; c "$x"; d "$x"; echo "_ is ${#_} long; env _ via declare: $(declare -p _ 2>&1 | cut -c1-30)"' _ "$TEST_DIR/in"
-                 false; }
+            || { echo "not denied: $c (status $status)"; printf '%s\n' "$output" | tail -5; false; }
     done
 }
 

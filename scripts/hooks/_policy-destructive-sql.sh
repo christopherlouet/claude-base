@@ -43,10 +43,10 @@ fi
 # --- end policy bootstrap ---
 
 check_destructive_command() {
-  local CMD="$1"
+  local +x CMD="$1"
   [ -z "$CMD" ] && return 0
 
-  local CMD_LOWER SCAN
+  local +x CMD_LOWER SCAN
   CMD_LOWER=$(printf '%s' "$CMD" | tr '[:upper:]' '[:lower:]')
 
   # Build the SCAN string the matchers run against, in this order:
@@ -121,7 +121,7 @@ is_migration_file() {
 # check_migration_content <content> <basename> — destructive DDL
 # (case-insensitive): ALTER ... DROP COLUMN and bare DROP/TRUNCATE.
 check_migration_content() {
-  local CONTENT="$1" base="$2"
+  local +x CONTENT="$1" base="$2"
   [ -z "$CONTENT" ] && return 0
 
   local hit

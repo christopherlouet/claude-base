@@ -22,6 +22,9 @@ set -euo pipefail
 # degrade and a benign command merely *mentioning* a trigger phrase may block;
 # that fails safe (extra blocks, never a silent bypass). jq is the documented
 # default path and is exact.
+# A name the user's shell exports would pass the whole tool input to every
+# program this hook runs: past 128 KB the exec fails (E2BIG). Unexport them.
+export -n INPUT CMD CONTENT FILE 2>/dev/null || true
 INPUT=$(cat 2>/dev/null || true)
 if command -v jq >/dev/null 2>&1; then
   CMD=$(printf '%s' "$INPUT" | jq -r '.tool_input.command // empty' 2>/dev/null || true)

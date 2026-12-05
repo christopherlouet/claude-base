@@ -84,11 +84,11 @@ _wt_mask_quotes() {
 }
 
 extract_write_targets() {
-  local CMD="$1"
+  local +x CMD="$1"
   [ -z "$CMD" ] && return 0
 
   # Quote-masked, newline-flattened copy for token extraction.
-  local CMD_UQ CMD_UQ_CPMV targets
+  local +x CMD_UQ CMD_UQ_CPMV targets
   local _masked _line _i=0
   _masked=""
   # Parallel arrays (no associative arrays: macOS bash 3.2).

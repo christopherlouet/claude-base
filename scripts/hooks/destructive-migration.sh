@@ -23,6 +23,9 @@ set -euo pipefail
 
 [ "${SKIP_DESTRUCTIVE_CHECK:-0}" = "1" ] && exit 0
 
+# A name the user's shell exports would pass the whole tool input to every
+# program this hook runs: past 128 KB the exec fails (E2BIG). Unexport them.
+export -n INPUT CMD CONTENT FILE 2>/dev/null || true
 INPUT=$(cat 2>/dev/null || true)
 command -v jq >/dev/null 2>&1 || exit 0
 

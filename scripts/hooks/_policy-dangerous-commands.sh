@@ -159,7 +159,7 @@ _pq_advance() {
 }
 
 validate_command() {
-  local CMD="$1"
+  local +x CMD="$1"
   [ -z "$CMD" ] && return 0
 
   # Strip git message / --grep / --file VALUES (the quoted string or next token
@@ -179,7 +179,7 @@ validate_command() {
   # .git/hooks. Telling a heredoc apart with regexes, without a shell parser,
   # leaves one more hole each time. Pass quoted text through a FILE instead
   # (`gh pr create --body-file f`, `git commit -F f`).
-  local CMD_STRIPPED CMD_LOWER CMD_NQ
+  local +x CMD_STRIPPED CMD_LOWER CMD_NQ
   CMD_STRIPPED=$(strip_msg_values "$CMD")
   # Normalize: lowercase, collapse whitespace
   CMD_LOWER=$(printf '%s' "$CMD_STRIPPED" | tr '[:upper:]' '[:lower:]' | tr -s ' ')
