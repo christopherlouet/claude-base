@@ -1122,10 +1122,10 @@ copy_base_dir() {
 
     if [[ -d "$BASE_DIR/$subdir" ]]; then
         # Check directory is not empty before copying
-        if [ -n "$(find "$BASE_DIR/$subdir" -maxdepth 1 -mindepth 1 -print -quit)" ]; then
+        if [[ -n "$(find "$BASE_DIR/$subdir" -maxdepth 1 -mindepth 1 -print -quit)" ]]; then
             debug "Copying $label..."
             if $DRY_RUN; then
-                echo -e "${DIM}[DRY-RUN]${NC} cp -r $BASE_DIR/$subdir/* → $target_dir/$subdir/"
+                echo -e "${DIM}[DRY-RUN]${NC} cp -R $BASE_DIR/$subdir/* → $target_dir/$subdir/"
             else
                 cp -R "$BASE_DIR/$subdir/"* "$target_dir/$subdir/"
             fi

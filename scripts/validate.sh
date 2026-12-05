@@ -564,7 +564,7 @@ validate_coherence() {
         for cmd in $mentioned_commands; do
             local cmd_name="${cmd#/}"
             # Search recursively in subdirectories
-            if [ -n "$(find "$TARGET_DIR/.claude/commands" -name "$cmd_name.md" -type f -print -quit 2>/dev/null)" ]; then
+            if [[ -n "$(find "$TARGET_DIR/.claude/commands" -name "$cmd_name.md" -type f -print -quit 2>/dev/null)" ]]; then
                 ((found++)) || true
             else
                 ((missing++)) || true
