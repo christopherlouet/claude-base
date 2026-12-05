@@ -410,6 +410,16 @@ mk_store() {
     [ "$status" -eq 0 ]
 }
 
+@test "bash-write-guard: an append to the lessons history register passes" {
+    # The register has no budget: it is not loaded, so a shell append is fine.
+    mk_store
+    run_in "$TEST_DIR" 'echo "2026-12-05 | empty-check | FAIL | demo | x | review" >> ~/.claude/lessons-history.md'
+    [ "$status" -eq 0 ]
+    # Control: the same append aimed at the store is refused.
+    run_in "$TEST_DIR" 'echo "- x" >> ~/.claude/rules/lessons.md'
+    [ "$status" -eq 2 ]
+}
+
 @test "bash-write-guard: blocks ~/ to the store even before its directory exists" {
     export HOME="$TEST_DIR/home-empty"
     mkdir -p "$HOME"

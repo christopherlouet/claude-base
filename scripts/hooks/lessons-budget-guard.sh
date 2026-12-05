@@ -7,9 +7,11 @@
 # OVER and nothing refused the next append, so the store drifted (#504). Now an
 # over-budget capture must consolidate first: merge or drop a lesson. A write
 # that keeps the size or shrinks it always passes, so a store already over
-# budget can be pruned one edit at a time; so does a write that changes nothing
-# but (seen N times) markers, the bump the capture rule asks for instead of a
-# new line (one marker per line, N of at most four digits).
+# budget can be pruned one edit at a time. A recurrence is a line in
+# ~/.claude/lessons-history.md, outside rules/: never loaded, never measured
+# here. A (seen N times) bump used to pass as an exemption; it steered each
+# recurrence into the biggest look-alike lesson, so it is now growth like any
+# other write.
 #
 # The resulting size is in BYTES like prune-check: the store's own size is
 # `wc -c`, jq only measures the change. Write = .content; Edit = the store with
@@ -31,7 +33,7 @@ set -euo pipefail
 # Un-export every name this hook assigns: one the caller's shell exports
 # would carry the tool input into every program run here, and past 128 KB
 # each exec fails (E2BIG). tests/hooks-exported-names.bats derives the list.
-export -n AFTER BEFORE BUDGET CURRENT FILE INPUT MARKERS_ONLY MODE RESULT SIZE STORE _dir 2>/dev/null || true
+export -n AFTER BEFORE BUDGET CURRENT FILE INPUT MODE RESULT SIZE STORE _dir 2>/dev/null || true
 
 [ "${SKIP_LESSONS_BUDGET_GUARD:-0}" = "1" ] && exit 0
 
@@ -58,17 +60,13 @@ if [ -f "$STORE" ]; then
     BEFORE=$(wc -c < "$STORE" | tr -d '[:space:]')
 fi
 
-# jq prints "<mode> <bytes> <markers-only>": mode "set" gives the new size
+# jq prints "<mode> <bytes>": mode "set" gives the new size
 # outright (Write), "add" a change to BEFORE (Edit/MultiEdit). The edit state
 # is {s: text, d: bytes}, d holding the size of an edit missed literally. The
 # first occurrence is replaced by splitting on old_string, so no offset is
 # computed (jq's string index changed unit between 1.6 and 1.7).
 RESULT=$(printf '%s' "$INPUT" | jq -r --rawfile cur "$CURRENT" '
     def bytes: utf8bytelength;
-    # A bump is one " (seen N times)" per line, N of at most four digits;
-    # anything else around it (padding, a second marker) is growth.
-    def unmarked: gsub(" \\(seen [0-9]{1,4} times\\)"; "");
-    def one_per_line: [split("\n")[] | [match("\\(seen [0-9]+ times\\)"; "g")] | length] | all(. <= 1);
     def edit($e):
         ($e.old_string // "") as $o | ($e.new_string // "") as $n
         | if $o == "" then (if .s == "" then .s = $n else . end)
@@ -80,14 +78,14 @@ RESULT=$(printf '%s' "$INPUT" | jq -r --rawfile cur "$CURRENT" '
           end;
     .tool_input as $i
     | if $i.content != null then
-          "set \($i.content | bytes) \(($i.content | unmarked) == ($cur | unmarked) and ($i.content | one_per_line))"
+          "set \($i.content | bytes)"
       else
           (if $i.edits != null then reduce $i.edits[] as $e ({s: $cur, d: 0}; edit($e))
            else {s: $cur, d: 0} | edit($i) end) as $r
-          | "add \(($r.s | bytes) - ($cur | bytes) + $r.d) \($r.d == 0 and ($r.s | unmarked) == ($cur | unmarked) and ($r.s | one_per_line))"
+          | "add \(($r.s | bytes) - ($cur | bytes) + $r.d)"
       end
 ' 2>/dev/null) || exit 0
-read -r MODE SIZE MARKERS_ONLY <<EOF
+read -r MODE SIZE <<EOF
 $RESULT
 EOF
 case "$MODE" in
@@ -96,9 +94,8 @@ case "$MODE" in
     *)   exit 0 ;;
 esac
 
-[ "$MARKERS_ONLY" = true ] && exit 0
 if [ "$AFTER" -gt "$BUDGET" ] && [ "$AFTER" -gt "$BEFORE" ]; then
-    echo >&2 "BLOCKED: this write takes the lessons store to $AFTER/$BUDGET bytes (now $BEFORE) - consolidate first: merge or drop a lesson (/lessons --prune); a bump of an existing (seen N times) marker always passes. (Bypass: SKIP_LESSONS_BUDGET_GUARD=1.)"
+    echo >&2 "BLOCKED: this write takes the lessons store to $AFTER/$BUDGET bytes (now $BEFORE) - consolidate first: merge or drop a lesson (/lessons --prune). A recurrence is a line in ~/.claude/lessons-history.md, which has no budget. (Bypass: SKIP_LESSONS_BUDGET_GUARD=1.)"
     exit 2
 fi
 

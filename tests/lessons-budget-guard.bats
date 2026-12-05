@@ -132,16 +132,18 @@ _edit()   { _run "$(jq -n --arg f "$1" --arg o "$2" --arg n "$3" --argjson a "${
     [ "$status" -eq 2 ]
 }
 
-@test "lessons-budget-guard: a recurrence bump always passes, even over budget" {
+@test "lessons-budget-guard: a counter bump is growth like any other, refused over budget" {
+    # A recurrence is a line in the history register now: a bump is no longer
+    # the guard's way out, so it is measured like any other write.
     printf -- '- a lesson (seen 9 times)\n- other\n' > "$STORE"
     export LESSONS_BUDGET=10
     _edit "$STORE" "(seen 9 times)" "(seen 10 times)"
-    [ "$status" -eq 0 ]
-    _edit "$STORE" "- other" "- other (seen 2 times)"
-    [ "$status" -eq 0 ]
-    # Control: a bump that smuggles in new text is still measured.
-    _edit "$STORE" "- other" "- other, plus a new clause (seen 2 times)"
     [ "$status" -eq 2 ]
+    _edit "$STORE" "- other" "- other (seen 2 times)"
+    [ "$status" -eq 2 ]
+    # Control: dropping a frozen marker shrinks the store and passes.
+    _edit "$STORE" " (seen 9 times)" ""
+    [ "$status" -eq 0 ]
 }
 
 @test "lessons-budget-guard: sizes the store with wc -c, like prune-check (invalid UTF-8)" {
@@ -182,6 +184,24 @@ _edit()   { _run "$(jq -n --arg f "$1" --arg o "$2" --arg n "$3" --argjson a "${
     [ "$status" -eq 0 ]
 }
 
+@test "lessons-budget-guard: the history register is never measured, even over budget" {
+    # A recurrence is a line in ~/.claude/lessons-history.md, which no session
+    # loads: it has no budget, so the guard must never refuse it.
+    _store 95
+    export LESSONS_BUDGET=100
+    _write "$HOME/.claude/lessons-history.md" "$(head -c 500 /dev/zero | tr '\0' 'h')"
+    [ "$status" -eq 0 ]
+    _edit "$HOME/.claude/lessons-history.md" "" "2026-12-05 | empty-check | FAIL | demo | a much longer line | review"
+    [ "$status" -eq 0 ]
+    # A payload that names lessons.md passes the guard's prefilter, so the
+    # path check itself must tell the register from the store.
+    _write "$HOME/.claude/lessons-history.md" "merged two lessons of lessons.md $(head -c 500 /dev/zero | tr '\0' 'h')"
+    [ "$status" -eq 0 ]
+    # Control: the same write aimed at the store is refused.
+    _edit "$STORE" "- a" "- a much longer opening"
+    [ "$status" -eq 2 ]
+}
+
 @test "lessons-budget-guard: recognises the store through a symlinked path" {
     _store 95
     export LESSONS_BUDGET=100
@@ -208,20 +228,6 @@ _edit()   { _run "$(jq -n --arg f "$1" --arg o "$2" --arg n "$3" --argjson a "${
         _write "$f" "- a lesson longer than ten bytes"
         [ "$status" -eq 2 ] || { echo "not blocked: $f" >&2; return 1; }
     done
-}
-
-@test "lessons-budget-guard: extra markers or padding are growth, not a bump" {
-    printf -- '- a lesson (seen 9 times)\n' > "$STORE"
-    export LESSONS_BUDGET=10
-    # A second marker on the same line.
-    _edit "$STORE" "(seen 9 times)" "(seen 9 times) (seen 1 times)"
-    [ "$status" -eq 2 ]
-    # Padding before the marker.
-    _edit "$STORE" " (seen 9 times)" "          (seen 9 times)"
-    [ "$status" -eq 2 ]
-    # A runaway count.
-    _edit "$STORE" "(seen 9 times)" "(seen 99999999 times)"
-    [ "$status" -eq 2 ]
 }
 
 # --- Budget resolution and bypass -------------------------------------------
@@ -254,6 +260,17 @@ _edit()   { _run "$(jq -n --arg f "$1" --arg o "$2" --arg n "$3" --argjson a "${
     [ "$status" -eq 2 ]
     [[ "$output" == *"/lessons --prune"* ]]
     [[ "$output" == *"SKIP_LESSONS_BUDGET_GUARD=1"* ]]
+}
+
+@test "lessons-budget-guard: the message sends a recurrence to the register, not to a bump" {
+    # Advertising "a bump always passes" steered recurrences into the biggest
+    # lesson instead of a precise line: the way out is now the register.
+    _store 95
+    export LESSONS_BUDGET=100
+    _edit "$STORE" "- a" "- a much longer opening"
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"lessons-history.md"* ]]
+    [[ "$output" != *"always passes"* ]] || false
 }
 
 # --- Wiring (self-application) ----------------------------------------------

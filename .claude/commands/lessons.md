@@ -35,13 +35,16 @@ For when the in-conversation reflex didn't fire but you want to keep a lesson:
    **sanitize** it (strip project/company/person names, paths, URLs, identifiers,
    verbatim snippets, secrets).
 2. **Check for recurrence** — the store is in your context. If the same principle
-   is already stored, propose **bumping** its `(seen N times)` marker instead of
-   adding a duplicate (`(seen 2 times)` on the first repeat, then N+1).
-3. Show it and ask the user to **keep / edit / discard** (or confirm the bump).
+   is already stored, propose **one line in the history register**
+   `~/.claude/lessons-history.md` instead of a duplicate:
+   `date | id | FAIL, RECALL, REWRITE or ? | project | what happened (≤ 140 chars, no `|`) | seen by`.
+   A different family of error that only looks alike is a new lesson, not a recurrence.
+3. Show it and ask the user to **keep / edit / discard** (or confirm the register line).
 4. On confirmation, write to `~/.claude/rules/lessons.md` (create if absent):
-   append the new lesson as a `- ` bullet under its matching `## Topic` heading
-   (create the heading if none fits), or apply the recurrence bump. If it can't
-   be generalized, keep it as a local project memory instead.
+   append the new lesson as a `- [id] ` bullet under its matching `## Topic`
+   heading (create the heading if none fits); a register line goes to
+   `~/.claude/lessons-history.md`, never to the store. If it
+   can't be generalized, keep it as a local project memory instead.
 
 ### `--bootstrap` (one-off backfill)
 
@@ -59,17 +62,18 @@ Seed the store from lessons you already accumulated, so you don't start from scr
 1. Run `claude-base lessons prune-check` — its budget is the user's
    `LESSONS_BUDGET` if set (from `settings.json` `env` in a Claude session), else
    4000 (prints `OK`/`OVER size/budget`, `DUP:`
-   lines for IDENTICAL lessons — section-aware, so `## Topic` headings and a
-   lesson's `(seen N times)` twin are handled — and `RECUR N:` for the
-   most-repeated lessons).
+   lines for IDENTICAL lessons — section-aware, so `## Topic` headings, a leading
+   `[id]` and a lesson's `(seen N times)` twin are handled — and `RECUR N:` for
+   lessons still carrying a frozen marker). How often a lesson failed or paid is
+   read from the history register, not from the store.
 2. `DUP:` only sees identical text; real redundancy is semantic. The store is
    already in your context: read it and name the near-duplicate pairs yourself
    (two lessons with one principle and different words), plus any lesson a
    path-scoped `~/.claude/rules/lessons-*.md` already carries.
-3. If `OVER` or duplicates exist, propose merges (near-duplicates, incl. folding
-   a duplicate into a single `(seen N times)` line) and drops (superseded
-   lessons). Surface the high-`RECUR` lessons as keepers. **Never delete without
-   explicit confirmation.**
+3. If `OVER` or duplicates exist, propose merges (near-duplicates: keep one
+   `[id]`, and add a `REWRITE` line to the register for both ids so their history stays findable)
+   and drops (superseded lessons). Moving an exemplar's story to the register
+   frees room too. **Never delete without explicit confirmation.**
 
 ## Workflow
 

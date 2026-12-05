@@ -223,11 +223,42 @@ EOF
 @test "prune-check: a lesson and its recurrence-marked twin dedupe to one (DUP)" {
     local store="$TEST_DIR/lessons.md"
     # "foo" and "foo (seen N times)" are the SAME lesson — flag so the user merges
-    # them into a single recurrence-bumped line rather than keeping both.
+    # them into a single line rather than keeping both.
     printf -- '- Quote variable strips.\n- Quote variable strips. (seen 2 times)\n' > "$store"
     run "$LESSONS" prune-check "$store" 100000
     [[ "$output" == *"DUP:"* ]]
     [[ "$output" == *"Quote variable strips."* ]]
+}
+
+@test "prune-check: a lesson copied under another [id] is still a DUP" {
+    local store="$TEST_DIR/lessons.md"
+    # Each lesson starts with its stable [id]; two ids on the same text are one
+    # lesson kept twice, which the id prefix must not hide.
+    printf -- '- [quote] Quote variable strips.\n- [quote-2] Quote variable strips.\n' > "$store"
+    run "$LESSONS" prune-check "$store" 100000
+    [[ "$output" == *"DUP:"* ]]
+    # Control: the same id on two different lessons is not a DUP of text...
+    printf -- '- [quote] Quote variable strips.\n- [quote] Another lesson.\n' > "$store"
+    run "$LESSONS" prune-check "$store" 100000
+    [[ "$output" != *"DUP:"* ]] || false
+}
+
+@test "prune-check: an [id] used twice is a DUPID, across the store and its siblings" {
+    # The register is keyed on the id: two lessons under one id would pool
+    # their FAILs, so a reused id is reported.
+    local store="$TEST_DIR/lessons.md"
+    printf -- '- [quote] Quote variable strips.\n- [quote] Another lesson.\n' > "$store"
+    run "$LESSONS" prune-check "$store" 100000
+    [[ "$output" == *"DUPID: quote"* ]]
+    # Across a path-scoped sibling in the same directory.
+    printf -- '- [quote] Quote variable strips.\n- [pipe] A pipe lesson.\n' > "$store"
+    printf -- '- [pipe] Another pipe lesson.\n' > "$TEST_DIR/lessons-shell.md"
+    run "$LESSONS" prune-check "$store" 100000
+    [[ "$output" == *"DUPID: pipe"* ]]
+    # Control: distinct ids report nothing.
+    printf -- '- [sh] Another pipe lesson.\n' > "$TEST_DIR/lessons-shell.md"
+    run "$LESSONS" prune-check "$store" 100000
+    [[ "$output" != *"DUPID"* ]] || false
 }
 
 @test "prune-check: surfaces recurrence-marked lessons with a RECUR signal" {
