@@ -25,7 +25,7 @@ MIN_MINOR=1
 MIN_PATCH=121
 
 write_sentinel() {
-    local value="$1"
+    local +x value="$1"
     echo "$value" > "$HOOK_REWRITER_SENTINEL" 2>/dev/null || true
 }
 

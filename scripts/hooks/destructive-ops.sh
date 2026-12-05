@@ -24,15 +24,16 @@
 # into migration FILES via Write/Edit, which this Bash-only guard cannot see.
 # =============================================================================
 set -euo pipefail
+# Un-export every name this hook assigns: one the caller's shell exports
+# would carry the tool input into every program run here, and past 128 KB
+# each exec fails (E2BIG). tests/hooks-exported-names.bats derives the list.
+export -n CMD _dir INPUT 2>/dev/null || true
 
 [ "${SKIP_DESTRUCTIVE_CHECK:-0}" = "1" ] && exit 0
 
 # Read the PreToolUse payload from STDIN. jq is the exact, documented path;
 # when absent, fall back to the raw envelope so an absent jq cannot silently
 # bypass the guard (the raw fallback errs toward extra blocks, never a bypass).
-# A name the user's shell exports would pass the whole tool input to every
-# program this hook runs: past 128 KB the exec fails (E2BIG). Unexport them.
-export -n INPUT CMD CONTENT FILE 2>/dev/null || true
 INPUT=$(cat 2>/dev/null || true)
 if command -v jq >/dev/null 2>&1; then
   CMD=$(printf '%s' "$INPUT" | jq -r '.tool_input.command // empty' 2>/dev/null || true)

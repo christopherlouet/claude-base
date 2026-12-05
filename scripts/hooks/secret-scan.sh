@@ -22,12 +22,13 @@
 # Disable with SKIP_SECRET_SCAN=1.
 # =============================================================================
 set -euo pipefail
+# Un-export every name this hook assigns: one the caller's shell exports
+# would carry the tool input into every program run here, and past 128 KB
+# each exec fails (E2BIG). tests/hooks-exported-names.bats derives the list.
+export -n CONTENT _dir INPUT 2>/dev/null || true
 
 [ "${SKIP_SECRET_SCAN:-0}" = "1" ] && exit 0
 
-# A name the user's shell exports would pass the whole tool input to every
-# program this hook runs: past 128 KB the exec fails (E2BIG). Unexport them.
-export -n INPUT CMD CONTENT FILE 2>/dev/null || true
 INPUT=$(cat 2>/dev/null || true)
 
 # jq is the documented path. Absent jq → fail OPEN (do not block) so a missing

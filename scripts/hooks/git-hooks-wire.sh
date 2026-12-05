@@ -73,7 +73,7 @@ fi
 # The .husky rewrite below is decided from here only — from a worktree, its
 # own index would speak for a config every other checkout shares.
 in_main_checkout() {
-    local gd cd
+    local +x gd cd
     gd=$(cd "$(git rev-parse --git-dir 2>/dev/null)" 2>/dev/null && pwd -P) || return 1
     cd=$(cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd -P) || return 1
     [ "$gd" = "$cd" ]

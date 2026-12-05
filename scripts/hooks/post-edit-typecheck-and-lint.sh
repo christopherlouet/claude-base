@@ -26,6 +26,10 @@
 # =============================================================================
 
 set -u
+# Un-export every name this hook assigns: one the caller's shell exports
+# would carry the tool input into every program run here, and past 128 KB
+# each exec fails (E2BIG). tests/hooks-exported-names.bats derives the list.
+export -n ANNOTATED ESLINT_OUTPUT EXT FILE_PATH INPUT LEGACY_SENTINEL RAW_ESLINT RAW_TSC REL_PATH SCRIPT_DIR TSC_OUTPUT 2>/dev/null || true
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=_hook-helpers.sh

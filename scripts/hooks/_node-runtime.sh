@@ -37,7 +37,7 @@ node_engines_min_major() {
 }
 
 node_runtime_select() {
-    local gate="${1:-gate}" need have
+    local +x gate="${1:-gate}" need have
     NODE_RUN=()
     if command -v mise >/dev/null 2>&1 \
         && { [ -f mise.toml ] || [ -f .mise.toml ] || [ -f .tool-versions ]; }; then

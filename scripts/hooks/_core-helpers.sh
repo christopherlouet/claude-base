@@ -57,10 +57,10 @@ CORE_HELPERS_LOADED=1
 # with a later quote, or `x\\;cmd`) — the two bypass classes that killed
 # earlier drafts in RED.
 strip_msg_values() {
-    local s="$1" out="" _m _keep
-    local _q="'[^']*'(\\\\''[^']*')*"
-    local _dq='"([^"\\]|\\.)*"'
-    local _re="([[:space:]](-[A-Za-z]*m|--message|--file|--grep|-F))(([[:space:]]+|=)($_q|$_dq|[^[:space:];&|]+)|($_q|$_dq))"
+    local +x s="$1" out="" _m _keep
+    local +x _q="'[^']*'(\\\\''[^']*')*"
+    local +x _dq='"([^"\\]|\\.)*"'
+    local +x _re="([[:space:]](-[A-Za-z]*m|--message|--file|--grep|-F))(([[:space:]]+|=)($_q|$_dq|[^[:space:];&|]+)|($_q|$_dq))"
     while [[ "$s" =~ $_re ]]; do
         _m="${BASH_REMATCH[0]}"
         _keep="${BASH_REMATCH[1]}"

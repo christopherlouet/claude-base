@@ -32,6 +32,10 @@
 # Disable with ALLOW_MAIN_EDIT=1 (edit main/master intentionally).
 # =============================================================================
 set -euo pipefail
+# Un-export every name this hook assigns: one the caller's shell exports
+# would carry the tool input into every program run here, and past 128 KB
+# each exec fails (E2BIG). tests/hooks-exported-names.bats derives the list.
+export -n _abs _b BRANCH _file _head _marks _n NEW_BRANCH _now _p _parent _sha _stem _tail _top _up 2>/dev/null || true
 
 [ "${ALLOW_MAIN_EDIT:-0}" = "1" ] && exit 0
 

@@ -34,6 +34,10 @@
 # SKIP_ZSH_PIPESTATUS_GUARD=1 in the environment Claude Code runs in.
 # =============================================================================
 set -u
+# Un-export every name this hook assigns: one the caller's shell exports
+# would carry the tool input into every program run here, and past 128 KB
+# each exec fails (E2BIG). tests/hooks-exported-names.bats derives the list.
+export -n CMD _dir _shell 2>/dev/null || true
 
 [ "${SKIP_ZSH_PIPESTATUS_GUARD:-0}" = "1" ] && exit 0
 
