@@ -55,7 +55,9 @@ in_pipefail() {
     for c in "sudo ls" "passwd root" "mkfs.ext4 /dev/sdz" "systemctl stop sshd"; do
         long_input "$c"
         in_pipefail "$HOOKS/_policy-dangerous-commands.sh" validate_command
-        [ "$status" -eq 1 ] || { echo "not denied: $c (status $status)"; false; }
+        # Status 1 alone would also be a crash under set -eu: require the verdict.
+        [ "$status" -eq 1 ] && [[ "$output" == *BLOCKED* ]] \
+            || { echo "not denied: $c (status $status)"; false; }
     done
 }
 
@@ -63,11 +65,18 @@ in_pipefail() {
     long_input "psql -c 'drop table users'"
     in_pipefail "$HOOKS/_policy-destructive-sql.sh" check_destructive_command
     [ "$status" -eq 1 ]
+    [[ "$output" == *BLOCKED* ]] || false
 }
 
 @test "sigpipe: is_git_commit_command sees a commit before a long tail" {
     long_input "git commit -m x"
     in_pipefail "$HOOKS/_policy-triggers.sh" is_git_commit_command
+    [ "$status" -eq 0 ]
+}
+
+@test "sigpipe: is_git_push_command sees a push before a long tail" {
+    long_input "git push origin main"
+    in_pipefail "$HOOKS/_policy-triggers.sh" is_git_push_command
     [ "$status" -eq 0 ]
 }
 
@@ -79,9 +88,33 @@ in_pipefail() {
     [ "$status" -eq 1 ]
 }
 
+# piped_greps <file>... — echo/printf piped into grep whose exit status is
+# used. Backslash-continued lines are joined first, so a pipe split over two
+# lines is still one statement. A pipeline whose status is discarded with
+# `|| true` (only its OUTPUT is read) is allowed: SIGPIPE cannot flip it.
+piped_greps() {
+    awk '{ while (/\\$/ && (getline nxt) > 0) { sub(/\\$/, ""); $0 = $0 " " nxt } print FILENAME ":" FNR ": " $0 }' "$@" \
+        | grep -E '(^|[^a-zA-Z_])(echo|printf)([[:space:]][^|]*)?\|[[:space:]]*grep([[:space:]]|$)' \
+        | grep -vF '|| true'
+}
+
+@test "sigpipe: the drift scan flags a planted pipe, split or not (control)" {
+    cat > "$TEST_DIR/bad.sh" <<'EOF'
+f() {
+  printf '%s' "$(g "$1")" \
+    | grep -qE 'x'
+}
+if echo "$x" | grep -E -q y; then :; fi
+m=$(printf '%s' "$c" | grep -oE z | head -n1 || true)
+EOF
+    run piped_greps "$TEST_DIR/bad.sh"
+    [ "$(printf '%s\n' "$output" | grep -c .)" -eq 2 ]
+    [[ "$output" == *"grep -qE"* ]] || false
+    [[ "$output" == *"grep -E -q"* ]] || false
+}
+
 @test "sigpipe: no echo/printf piped into grep remains in the guards" {
     # Drift guard: the class is fixed by construction, not case by case.
-    run grep -nE '(echo|printf)( +[^|]*)? "\$[^"]*" *\| *grep +-[a-zA-Z]*q' \
-        "$HOOKS"/*.sh "$BASE_DIR/scripts/lib/common.sh"
-    [ "$status" -eq 1 ] || { echo "$output"; false; }
+    run piped_greps "$HOOKS"/*.sh "$BASE_DIR/scripts/lib/common.sh"
+    [ -z "$output" ] || { echo "$output"; false; }
 }

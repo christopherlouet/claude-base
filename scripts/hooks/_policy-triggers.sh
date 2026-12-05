@@ -60,8 +60,8 @@ is_git_commit_command() {
 # may be path-prefixed (/usr/bin/git). Terminator accepts ;&| glued to push
 # (`git push;echo done`). Misses fail OPEN (real CI still gates the branch).
 is_git_push_command() {
-  printf '%s' "$(strip_msg_values "$1")" \
-    | grep -qE '(^|[;&|])[[:space:]]*((command|env|nohup|nice|sudo)[[:space:]]+|[A-Za-z_][A-Za-z0-9_]*=[^[:space:];&|]*[[:space:]]+)*([^[:space:];&|]*/)?git[[:space:]]+(-[^[:space:]]+[[:space:]]+([^-][^[:space:]]*[[:space:]]+)?)*push([[:space:]]|$|[;&|])'
+  grep -qE '(^|[;&|])[[:space:]]*((command|env|nohup|nice|sudo)[[:space:]]+|[A-Za-z_][A-Za-z0-9_]*=[^[:space:];&|]*[[:space:]]+)*([^[:space:];&|]*/)?git[[:space:]]+(-[^[:space:]]+[[:space:]]+([^-][^[:space:]]*[[:space:]]+)?)*push([[:space:]]|$|[;&|])' \
+    <<<"$(strip_msg_values "$1")"
 }
 
 # Trigger on the common deploy invocations. An earlier pattern required the
