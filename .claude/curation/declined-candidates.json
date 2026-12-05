@@ -74,6 +74,48 @@
       "reason": "Not now: homelab-proxmox already recommends homeassistant-ai/skills (2026-09-05), which this complements (operating a config rather than writing one); no push since 2026-07-04. Reconsider if maintenance resumes.",
       "decidedAt": "2026-11-15",
       "ref": "issue-683"
+    },
+    {
+      "repo": "TanStack/table/packages/angular-table/skills",
+      "reason": "Too narrow and off-stack: Angular table bindings, and the foundation has no Angular stack (same call as TanStack angular-db, issue-683). The proposed pin was another package's tag.",
+      "decidedAt": "2026-12-05",
+      "ref": "issue-703"
+    },
+    {
+      "repo": "solidjs/solid/packages/diagnostics/skills",
+      "reason": "Off-stack: the foundation has no Solid stack (the astro preset only names Solid among mixable island frameworks). The proposed pin was another package's tag.",
+      "decidedAt": "2026-12-05",
+      "ref": "issue-703"
+    },
+    {
+      "repo": "solidjs/solid/packages/solid/skills",
+      "reason": "Off-stack: the foundation has no Solid stack (the astro preset only names Solid among mixable island frameworks). The proposed pin was another package's tag.",
+      "decidedAt": "2026-12-05",
+      "ref": "issue-703"
+    },
+    {
+      "repo": "TanStack/ai/packages/ai-code-mode/skills",
+      "reason": "Too narrow: sandboxed execution of generated code through one library (TanStack AI), not general AI-integration guidance. The proposed pin was another package's tag.",
+      "decidedAt": "2026-12-05",
+      "ref": "issue-703"
+    },
+    {
+      "repo": "hashicorp/agent-skills/terraform/provider-development/skills",
+      "reason": "Too narrow: writing Terraform providers in Go, not using Terraform; ops-infra-code already recommends two skills of this repo (registry).",
+      "decidedAt": "2026-12-05",
+      "ref": "issue-703"
+    },
+    {
+      "repo": "multica-ai/andrej-karpathy-skills",
+      "reason": "Covered by the foundation's own rules (research minimal-code ladder, workflow, verification); the repo declares no license and has had no push since 2026-04-20.",
+      "decidedAt": "2026-12-05",
+      "ref": "issue-703"
+    },
+    {
+      "repo": "Leonxlnx/taste-skill",
+      "reason": "Overlaps the authority frontend-design plugin that dev-frontend-design already recommends (authority over community, vendor-precedence); a large bundle (1,663 files, an install.sh, dozens of JS components) for that overlap.",
+      "decidedAt": "2026-12-05",
+      "ref": "issue-703"
     }
   ]
 }
