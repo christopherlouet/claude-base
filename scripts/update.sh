@@ -1848,7 +1848,9 @@ qa-chrome-vs-agent-browser.md"
 is_foundation_doc() {
     local sub="$1" base="$2"
     [[ -e "$BASE_DIR/docs/$sub/$base" ]] && return 0
-    printf '%s\n' "$FOUNDATION_RETIRED_DOCS" | grep -Fqx -- "$base"
+    # Not piped: under pipefail, grep -q closing the pipe early can kill the
+    # writer with SIGPIPE and turn a match into a failure (SC2337).
+    grep -Fqx -- "$base" <<<"$FOUNDATION_RETIRED_DOCS"
 }
 
 # Moves ONE docs/<sub>/ directory into .claude/docs/<sub>/, taking only the
