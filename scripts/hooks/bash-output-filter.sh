@@ -15,6 +15,10 @@
 # =============================================================================
 
 set -u
+# Un-export every name this hook assigns: one the caller's shell exports
+# would carry the tool input into every program run here, and past 128 KB
+# each exec fails (E2BIG). tests/hooks-exported-names.bats derives the list.
+export -n CLEAN CMD EXIT_CODE INPUT KEPT LINE_COUNT NEW_LINES ORIG_LINES OUTPUT SCRIPT_DIR SHORT_CMD THRESHOLD TOTAL TRIMMED cmd exit_code output 2>/dev/null || true
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=_hook-helpers.sh
@@ -84,7 +88,7 @@ CLEAN=$(printf '%s' "$OUTPUT" | hook_strip_ansi)
 # -----------------------------------------------------------------------------
 append_fail_context() {
     # Append last 20 lines as "Failure context" if exit_code != 0.
-    local output="$1" exit_code="$2"
+    local +x output="$1" exit_code="$2"
     if [ -n "$exit_code" ] && [ "$exit_code" != "0" ]; then
         echo ""
         echo "--- Failure context (last 20 lines) ---"
@@ -136,7 +140,7 @@ extract_cargo() {
 }
 
 dispatch_extract() {
-    local cmd="$1" output="$2" exit_code="$3"
+    local +x cmd="$1" output="$2" exit_code="$3"
     case "$cmd" in
         "npm install"*|"npm ci"*|"pnpm install"*|"yarn install"*|"yarn add"*|"bun install"*|"bun add"*)
             extract_install "$output" "$exit_code" ;;

@@ -15,6 +15,10 @@
 # Payload on STDIN as JSON (.tool_input.command).
 # =============================================================================
 set -u
+# Un-export every name this hook assigns: one the caller's shell exports
+# would carry the tool input into every program run here, and past 128 KB
+# each exec fails (E2BIG). tests/hooks-exported-names.bats derives the list.
+export -n BYPASS_HINT CMD NODE_RUN NPM_PLACEHOLDER _dir n rc 2>/dev/null || true
 
 [ "${SKIP_PRE_COMMIT_TESTS:-0}" = "1" ] && exit 0
 command -v jq >/dev/null 2>&1 || exit 0
@@ -41,7 +45,7 @@ if [ -n "$_dir" ] && [ -f "$_dir/_gate-budget.sh" ]; then
 else
   gate_budget_init() { :; }
   gate_run() { "$@"; }
-  gate_run_tail() { local n="$1"; shift; "$@" 2>&1 | tail -"$n"; return "${PIPESTATUS[0]}"; }
+  gate_run_tail() { local +x n="$1"; shift; "$@" 2>&1 | tail -"$n"; return "${PIPESTATUS[0]}"; }
   gate_block_if_timed_out() { :; }
 fi
 # The project's own Node (_node-runtime.sh): missing helper → inherited Node.

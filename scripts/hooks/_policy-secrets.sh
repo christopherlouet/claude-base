@@ -41,7 +41,7 @@ scan_content_for_secrets() {
     local +x CONTENT="$1"
     [ -z "$CONTENT" ] && return 0
 
-    local hit_label="" hit_line="" label regex match
+    local +x hit_label="" hit_line="" label regex match
     while IFS=$'\t' read -r label regex; do
         [ -n "$label" ] || continue
         # Extract the matched SECRET VALUE (-o), then drop it only if the value
@@ -113,14 +113,14 @@ scan_content_with_gitleaks() {
     #   findings        -> report holds one entry per finding
     #   nothing found   -> report holds `[]`
     #   tooling failure -> NO report is written at all
-    local report
+    local +x report
     report=$(mktemp "${TMPDIR:-/tmp}/gitleaks-report.XXXXXX" 2>/dev/null) || return 0
 
     # The exit status is deliberately DISCARDED (`|| true`): it cannot separate a
     # finding from a tool failure, which is the whole point of this block. The
     # `|| true` still matters — it keeps a non-zero gitleaks exit from aborting a
     # caller running under `set -e`.
-    local gl_out
+    local +x gl_out
     gl_out=$(printf '%s' "$CONTENT" | gitleaks detect --pipe --redact --exit-code 1 \
         --config .gitleaks.toml --report-format json --report-path "$report" 2>&1) || true
 

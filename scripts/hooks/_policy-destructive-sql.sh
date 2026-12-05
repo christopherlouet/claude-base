@@ -69,7 +69,7 @@ check_destructive_command() {
     | tr '\n' ' ')
   SCAN=$(strip_msg_values "$SCAN")
 
-  local DESTRUCTIVE=0
+  local +x DESTRUCTIVE=0
 
   # Explicit destructive verbs, unsafe resets, and data-directory wipes.
   # - drop/truncate use [[:space:]]+ so `DROP  TABLE` (irregular whitespace) can't slip past.
@@ -105,9 +105,9 @@ check_destructive_command() {
 # a migrations/migrate path, or a versioned .sql name (0001_x.sql, V1__x.sql,
 # 20240101_x.sql, x.up.sql). Anything else is not a migration (zero-FP).
 is_migration_file() {
-  local FILE="$1"
+  local +x FILE="$1"
   [ -z "$FILE" ] && return 1
-  local base
+  local +x base
   base=$(basename "$FILE")
   case "/$FILE" in
     */migrations/*|*/migrate/*) return 0 ;;
@@ -124,7 +124,7 @@ check_migration_content() {
   local +x CONTENT="$1" base="$2"
   [ -z "$CONTENT" ] && return 0
 
-  local hit
+  local +x hit
   hit=$(grep -inE \
     'drop[[:space:]]+(table|column|database|schema)|truncate[[:space:]]+(table[[:space:]]+)?[a-z_]|[[:space:]]drop[[:space:]]+column' <<<"$CONTENT" \
     2>/dev/null | head -n1 || true)

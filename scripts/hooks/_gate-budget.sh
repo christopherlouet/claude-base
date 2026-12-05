@@ -43,7 +43,7 @@ gate_budget_init() {
 gate_run() {
     [ -n "${GATE_START:-}" ] || gate_budget_init
     [ -n "$GATE_TIMEOUT_BIN" ] || { "$@"; return $?; }
-    local left=$((GATE_SECONDS - (SECONDS - GATE_START)))
+    local +x left=$((GATE_SECONDS - (SECONDS - GATE_START)))
     [ "$left" -gt 0 ] || return 124
     # -k: a DIRECT child that ignores TERM is KILLed 10 s later (exit 137). A
     # grandchild escaping both no longer holds the gate: see gate_run_tail.
@@ -51,7 +51,7 @@ gate_run() {
 }
 
 gate_run_tail() {
-    local n="$1" log rc; shift
+    local +x n="$1" log rc; shift
     log=$(mktemp 2>/dev/null) || { gate_run "$@" 2>&1 | tail -"$n"; return "${PIPESTATUS[0]}"; }
     gate_run "$@" > "$log" 2>&1 < /dev/null
     rc=$?

@@ -40,7 +40,7 @@ HOOK_LEGACY_NOTICE_SENTINEL="${HOOK_LEGACY_NOTICE_SENTINEL:-/tmp/claude-base-leg
 # hook_bail_if_disabled <ENV_VAR_NAME>
 # Exits the calling script with code 0 if the named env var equals "1".
 hook_bail_if_disabled() {
-    local var="$1"
+    local +x var="$1"
     if [ "${!var:-0}" = "1" ]; then
         exit 0
     fi
@@ -68,7 +68,7 @@ hook_strip_ansi() {
 # string this helper used to emit there was ignored for every tool (#685).
 # Use hook_emit_updated_output instead.
 hook_emit_envelope() {
-    local event="$1" key="$2" value="$3"
+    local +x event="$1" key="$2" value="$3"
     if [ "$key" = "updatedToolOutput" ]; then
         echo "hook_emit_envelope: updatedToolOutput needs the tool's shape; use hook_emit_updated_output" >&2
         return 1
@@ -95,7 +95,7 @@ hook_emit_envelope() {
 # it nothing was emitted), never a temp file (a hook cut by its timeout would
 # leave the command's output behind), and without --rawfile (jq >= 1.6).
 hook_emit_updated_output() {
-    local input="$1" text="$2" clear="${3:-}"
+    local +x input="$1" text="$2" clear="${3:-}"
     {
         printf '%s' "$input"
         printf '\n'

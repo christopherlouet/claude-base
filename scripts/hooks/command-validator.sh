@@ -10,6 +10,10 @@
 # (3) translates a deny into the Claude Code convention (stderr + exit 2).
 
 set -euo pipefail
+# Un-export every name this hook assigns: one the caller's shell exports
+# would carry the tool input into every program run here, and past 128 KB
+# each exec fails (E2BIG). tests/hooks-exported-names.bats derives the list.
+export -n CMD INPUT _dir _reason 2>/dev/null || true
 
 [ "${SKIP_COMMAND_VALIDATOR:-0}" = "1" ] && exit 0
 
@@ -22,9 +26,6 @@ set -euo pipefail
 # degrade and a benign command merely *mentioning* a trigger phrase may block;
 # that fails safe (extra blocks, never a silent bypass). jq is the documented
 # default path and is exact.
-# A name the user's shell exports would pass the whole tool input to every
-# program this hook runs: past 128 KB the exec fails (E2BIG). Unexport them.
-export -n INPUT CMD CONTENT FILE 2>/dev/null || true
 INPUT=$(cat 2>/dev/null || true)
 if command -v jq >/dev/null 2>&1; then
   CMD=$(printf '%s' "$INPUT" | jq -r '.tool_input.command // empty' 2>/dev/null || true)

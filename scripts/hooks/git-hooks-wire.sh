@@ -46,6 +46,11 @@
 
 set -u
 
+# Un-export every name this hook assigns: one the caller's shell exports
+# would carry the tool input into every program run here, and past 128 KB
+# each exec fails (E2BIG). tests/hooks-exported-names.bats derives the list.
+export -n CURRENT EFFECTIVE FROM MESSAGE RESOLVED SCOPE SET TOPLEVEL WRITE_SCOPE cd gd 2>/dev/null || true
+
 # Dependencies missing or not a work tree — nothing to do, quietly.
 command -v git >/dev/null 2>&1 || exit 0
 git rev-parse --is-inside-work-tree >/dev/null 2>&1 || exit 0
@@ -73,7 +78,7 @@ fi
 # The .husky rewrite below is decided from here only — from a worktree, its
 # own index would speak for a config every other checkout shares.
 in_main_checkout() {
-    local gd cd
+    local +x gd cd
     gd=$(cd "$(git rev-parse --git-dir 2>/dev/null)" 2>/dev/null && pwd -P) || return 1
     cd=$(cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd -P) || return 1
     [ "$gd" = "$cd" ]

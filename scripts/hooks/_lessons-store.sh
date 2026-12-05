@@ -34,7 +34,7 @@ lessons_store_path() {
 # not a whole number of at most 18 digits (a longer one overflows `[ -gt ]`,
 # whose error then reads as "not over").
 lessons_budget() {
-    local budget="${1:-${LESSONS_BUDGET:-$LESSONS_DEFAULT_BUDGET}}"
+    local +x budget="${1:-${LESSONS_BUDGET:-$LESSONS_DEFAULT_BUDGET}}"
     case "$budget" in
         ''|*[!0-9]*|???????????????????*) return 2 ;;
     esac
@@ -46,7 +46,7 @@ lessons_budget() {
 # unexpanded; `~user` is not recognised), and a relative path joined to BASE
 # (default: the current directory).
 lessons_expand_path() {
-    local p="$1" base="${2:-$PWD}"
+    local +x p="$1" base="${2:-$PWD}"
     # shellcheck disable=SC2016,SC2088  # matching the literal, unexpanded text
     case "$p" in
         '~')           p="${HOME:-}" ;;
@@ -71,7 +71,7 @@ _lessons_real_dir() {
 # `.claude//rules` match before the file exists; a symlink to the store
 # matches once it does.
 is_lessons_store() {
-    local p store dir
+    local +x p store dir
     store=$(lessons_store_path) || return 1
     p=$(lessons_expand_path "$1" "${2:-}")
     [ "$p" = "$store" ] && return 0
@@ -85,7 +85,7 @@ is_lessons_store() {
 # is_lessons_store_dir <path> [BASE] — 0 if <path> names the store's directory
 # (a `cp x.md <dir>/` writes into it under the source's name).
 is_lessons_store_dir() {
-    local store dir
+    local +x store dir
     store=$(lessons_store_path) || return 1
     dir=$(_lessons_real_dir "$(lessons_expand_path "$1" "${2:-}")")
     [ -n "$dir" ] && [ "$dir" = "$(_lessons_real_dir "$(dirname -- "$store")")" ]

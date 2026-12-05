@@ -37,7 +37,7 @@ dev-shadcn|shadcn-ui/ui/skills/shadcn|shadcn'
 # Return 0 if <dir_name> exists as a skill dir under any of the 4 search roots:
 #   {project,home} × {.claude/skills, .agents/skills}
 _vprec_is_installed() {
-    local name="$1" project="$2" home="$3" root
+    local +x name="$1" project="$2" home="$3" root
     for root in \
         "$project/.claude/skills" \
         "$project/.agents/skills" \
@@ -52,9 +52,9 @@ _vprec_is_installed() {
 # Print one markdown bullet per installed vendor skill. Silent (exit 0) when
 # nothing is installed. Never reads the network, jq, or any registry file.
 vendor_precedence_hints() {
-    local project_dir="${1:-$PWD}"
-    local home_dir="${2:-${HOME:-}}"
-    local fskill vendor sentinels dir hit
+    local +x project_dir="${1:-$PWD}"
+    local +x home_dir="${2:-${HOME:-}}"
+    local +x fskill vendor sentinels dir hit
 
     while IFS='|' read -r fskill vendor sentinels; do
         if [ -z "$fskill" ] || [ -z "$vendor" ]; then

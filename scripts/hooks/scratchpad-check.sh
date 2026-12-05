@@ -21,6 +21,10 @@
 # =============================================================================
 
 set -u
+# Un-export every name this hook assigns: one the caller's shell exports
+# would carry the tool input into every program run here, and past 128 KB
+# each exec fails (E2BIG). tests/hooks-exported-names.bats derives the list.
+export -n base cur dir foreign k line me payload rebuild scan_rc scan_s sizes sp total_k warn_mb 2>/dev/null || true
 
 command -v jq >/dev/null 2>&1 || exit 0
 

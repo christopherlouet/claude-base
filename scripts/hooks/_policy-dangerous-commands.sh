@@ -53,7 +53,7 @@ fi
 # shapes of the same idea. A script-file operand stays refused, as before.
 # Input is lowercased: perl's -E arrives as -e.
 _pipe_interp_runs_stdin() {
-  local interp="$1" rest="$2" tok
+  local +x interp="$1" rest="$2" tok
   [[ "$rest" =~ ^[[:space:]]+([^[:space:]]+) ]] || return 0
   tok="${BASH_REMATCH[1]}"
   # The shell family gets no -c exemption: its -c program can read the pipe in
@@ -83,11 +83,11 @@ _pipe_interp_runs_stdin() {
 # bash serves those from a temp file, and one it cannot create skips the loop
 # and ALLOWS the command.
 _pipe_to_shell() {
-  local s="$1" line rest tool interp stage glob_was_on=0 after_or i IFS _PQ_S _PQ_D
+  local +x s="$1" line rest tool interp stage glob_was_on=0 after_or i IFS _PQ_S _PQ_D
   case "$s" in *curl*|*wget*) ;; *) return 1 ;; esac
-  local dl_re='(curl|wget)[[:space:]](.*)$'
-  local stage_re='^[[:space:]]*([^[:space:]|]*/)?(sh|bash|zsh|dash|ksh|python[0-9.]*|perl|ruby|node)($|[^a-z0-9].*$)'
-  local cont=$'\\\n' lines stages
+  local +x dl_re='(curl|wget)[[:space:]](.*)$'
+  local +x stage_re='^[[:space:]]*([^[:space:]|]*/)?(sh|bash|zsh|dash|ksh|python[0-9.]*|perl|ruby|node)($|[^a-z0-9].*$)'
+  local +x cont=$'\\\n' lines stages
   # A backslash-newline continues the same command: join it before the line
   # split, or a download and the pipe continued below it read as two lines.
   s="${s//"$cont"/ }"
@@ -144,7 +144,7 @@ _pipe_to_shell() {
 # across <text>. Only the quote characters are walked, so a stage without
 # quotes costs one pattern test. Escaped quotes are not modelled.
 _pq_advance() {
-  local t="$1" q
+  local +x t="$1" q
   case "$t" in *[\'\"]*) ;; *) return 0 ;; esac
   t="${t//[^\'\"]/}"
   while [ -n "$t" ]; do
@@ -203,7 +203,7 @@ validate_command() {
   # a space before the pipe, so the real generator escaped as `yes|consumer` and
   # as `yes '' | consumer`. Command-position anchoring also gives word
   # boundaries for free (`yesterday | wc`, `eyes.txt`).
-  local YES_PIPE='(^|[;&|({])[[:space:]]*yes([[:space:]][^|]*)?\|([^|]|$)'
+  local +x YES_PIPE='(^|[;&|({])[[:space:]]*yes([[:space:]][^|]*)?\|([^|]|$)'
   if grep -qE "(while true|for \(\(;;|$YES_PIPE)" <<<"$CMD_LOWER"; then
     # Allow if it's a test/watch command
     if ! grep -qE '(jest|vitest|mocha|pytest|watch|poll|retry|timeout)' <<<"$CMD_LOWER"; then
@@ -223,7 +223,7 @@ validate_command() {
   # that takes its PROGRAM from the pipe is refused (see _pipe_interp_runs_stdin):
   # `| python3 -c '…'` parses the download as data, the shape of 79 of 84 blocks
   # measured on real agent commands, none of which executed a download.
-  local _dl
+  local +x _dl
   if _dl=$(_pipe_to_shell "$CMD_LOWER"); then
     printf '%s\n' "BLOCKED: Pipe-to-shell detected ($_dl | sh). Download first, verify, then execute."
     return 1
@@ -403,14 +403,14 @@ validate_command() {
   # old line-based strip). The per-segment strip below stays as defense in depth
   # for the no-helper fallback path.
   # Granular opt-out: SKIP_NO_VERIFY_CHECK=1 disables ONLY this category.
-  local _maybe_git
+  local +x _maybe_git
   case "$CMD" in *git*commit*|*git*push*) _maybe_git=1 ;; *) _maybe_git=0 ;; esac
   if [ "${SKIP_NO_VERIFY_CHECK:-0}" != "1" ] && [ "$_maybe_git" = 1 ]; then
     # `git <options...> <subcommand>`: only tokens starting with '-' (and their
     # non-option values) may sit between `git` and the subcommand.
-    local _git_cp='git[[:space:]]+(-[^[:space:]]+[[:space:]]+([^-][^[:space:]]*[[:space:]]+)?)*(commit|push)([[:space:]]|$)'
-    local _git_commit='git[[:space:]]+(-[^[:space:]]+[[:space:]]+([^-][^[:space:]]*[[:space:]]+)?)*commit([[:space:]]|$)'
-    local _nv_hit="" _seg _segf _segq
+    local +x _git_cp='git[[:space:]]+(-[^[:space:]]+[[:space:]]+([^-][^[:space:]]*[[:space:]]+)?)*(commit|push)([[:space:]]|$)'
+    local +x _git_commit='git[[:space:]]+(-[^[:space:]]+[[:space:]]+([^-][^[:space:]]*[[:space:]]+)?)*commit([[:space:]]|$)'
+    local +x _nv_hit="" _seg _segf _segq
     while IFS= read -r _seg; do
       grep -qiE "$_git_cp" <<<"$_seg" || continue
       # Message VALUES were already removed by the global multiline-aware strip

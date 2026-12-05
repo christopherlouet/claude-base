@@ -89,10 +89,10 @@ extract_write_targets() {
 
   # Quote-masked, newline-flattened copy for token extraction.
   local +x CMD_UQ CMD_UQ_CPMV targets
-  local _masked _line _i=0
+  local +x _masked _line _i=0
   _masked=""
   # Parallel arrays (no associative arrays: macOS bash 3.2).
-  local _spanv=() _spann=0
+  local +x _spanv=() _spann=0
   while IFS= read -r _line; do
     if [ "$_i" -eq 0 ]; then _masked="$_line"
     else _spanv[_spann]="$_line"; _spann=$((_spann + 1)); fi
@@ -139,7 +139,7 @@ EOF
   # merely contain one (`> pre".env"`). Done after extraction so the content
   # never had a chance to be parsed as syntax.
   if [ -n "$targets" ] && [ "$_spann" -gt 0 ]; then
-    local _k _ph
+    local +x _k _ph
     for (( _k = 0; _k < _spann; _k++ )); do
       _ph=$'\001'"$_k"$'\001'
       targets="${targets//$_ph/${_spanv[_k]}}"
