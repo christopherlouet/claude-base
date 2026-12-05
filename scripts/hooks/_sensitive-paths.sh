@@ -20,8 +20,8 @@ SENSITIVE_PATHS_LOADED=1
 # WEAKENED (agents relax these to make a failing check pass). pyproject.toml and
 # tsconfig.json are intentionally out of scope (they carry non-lint settings).
 is_protected_config() {
-    printf '%s' "$1" | grep -qE \
-      '^(\.eslintrc(\.(js|cjs|mjs|json|ya?ml))?|eslint\.config\.(js|cjs|mjs|ts|mts|cts)|\.prettierrc(\.(js|cjs|mjs|json|ya?ml|toml))?|prettier\.config\.(js|cjs|mjs|ts)|biome\.jsonc?|\.?ruff\.toml|\.markdownlint\.(jsonc?|ya?ml))$'
+    grep -qE \
+      '^(\.eslintrc(\.(js|cjs|mjs|json|ya?ml))?|eslint\.config\.(js|cjs|mjs|ts|mts|cts)|\.prettierrc(\.(js|cjs|mjs|json|ya?ml|toml))?|prettier\.config\.(js|cjs|mjs|ts)|biome\.jsonc?|\.?ruff\.toml|\.markdownlint\.(jsonc?|ya?ml))$' <<<"$1"
 }
 
 # is_secret_file <basename>
@@ -32,6 +32,6 @@ is_secret_file() {
     case "$1" in
         .env.example|.env.sample|.env.template|.env.dist) return 1 ;;
     esac
-    printf '%s' "$1" | grep -qE \
-      '^(\.env(\.[A-Za-z0-9_.-]+)?|.+\.pem|.+\.key|id_rsa|id_dsa|id_ecdsa|id_ed25519|credentials|\.netrc|\.pgpass|\.npmrc)$'
+    grep -qE \
+      '^(\.env(\.[A-Za-z0-9_.-]+)?|.+\.pem|.+\.key|id_rsa|id_dsa|id_ecdsa|id_ed25519|credentials|\.netrc|\.pgpass|\.npmrc)$' <<<"$1"
 }

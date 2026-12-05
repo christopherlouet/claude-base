@@ -94,7 +94,7 @@ append_fail_context() {
 
 extract_install() {
     {
-        printf '%s\n' "$1" | grep -E '^(npm warn |npm err|added [0-9]+|removed [0-9]+|changed [0-9]+|added [0-9]+ packages|removed [0-9]+ packages|.*audited [0-9]+|.*found [0-9]+ vulnerab|error |warning )' | head -10
+        grep -E '^(npm warn |npm err|added [0-9]+|removed [0-9]+|changed [0-9]+|added [0-9]+ packages|removed [0-9]+ packages|.*audited [0-9]+|.*found [0-9]+ vulnerab|error |warning )' <<<"$1" | head -10
         append_fail_context "$1" "$2"
     }
 }
@@ -102,36 +102,36 @@ extract_install() {
 extract_audit() {
     {
         printf '%s\n' "$1" | head -1 | grep -E '#|npm audit report' || true
-        printf '%s\n' "$1" | grep -E '^Severity:' | head -10
-        printf '%s\n' "$1" | grep -E '[0-9]+ vulnerabilit' | head -3
+        grep -E '^Severity:' <<<"$1" | head -10
+        grep -E '[0-9]+ vulnerabilit' <<<"$1" | head -3
     }
 }
 
 extract_test_or_build() {
     {
-        printf '%s\n' "$1" | grep -E '^(FAIL |ERROR |error |TypeError|SyntaxError|✗|×|  ●)' | head -20
-        printf '%s\n' "$1" | grep -E '(Test Suites:|Tests:|Snapshots:|Time:|[0-9]+ passing|[0-9]+ failing|[0-9]+ pending)' | head -10
+        grep -E '^(FAIL |ERROR |error |TypeError|SyntaxError|✗|×|  ●)' <<<"$1" | head -20
+        grep -E '(Test Suites:|Tests:|Snapshots:|Time:|[0-9]+ passing|[0-9]+ failing|[0-9]+ pending)' <<<"$1" | head -10
         append_fail_context "$1" "$2"
     }
 }
 
 extract_pytest() {
     {
-        printf '%s\n' "$1" | grep -E '(=== FAILURES ===|FAILED |ERROR |AssertionError|^E   |^>   |==================)' | head -25
-        printf '%s\n' "$1" | grep -E '^[0-9]+ (passed|failed|error|warning|skipped)' | head -3
+        grep -E '(=== FAILURES ===|FAILED |ERROR |AssertionError|^E   |^>   |==================)' <<<"$1" | head -25
+        grep -E '^[0-9]+ (passed|failed|error|warning|skipped)' <<<"$1" | head -3
     }
 }
 
 extract_go() {
     {
-        printf '%s\n' "$1" | grep -E '(--- FAIL|^FAIL|^ok |^PASS|^panic:|\.go:[0-9]+)' | head -25
+        grep -E '(--- FAIL|^FAIL|^ok |^PASS|^panic:|\.go:[0-9]+)' <<<"$1" | head -25
         append_fail_context "$1" "$2"
     }
 }
 
 extract_cargo() {
     {
-        printf '%s\n' "$1" | grep -E '(error\[E[0-9]+\]:|^warning:|^error:|^  --> |^test result:|running [0-9]+ tests)' | head -25
+        grep -E '(error\[E[0-9]+\]:|^warning:|^error:|^  --> |^test result:|running [0-9]+ tests)' <<<"$1" | head -25
     }
 }
 
@@ -159,7 +159,7 @@ TRIMMED=$(dispatch_extract "$CMD" "$CLEAN" "$EXIT_CODE")
 # Nothing kept means nothing to replace: an empty digest would hand Claude a
 # blank result for a build whose lines merely matched no pattern (its stderr
 # warnings with it), and say nothing about it.
-if ! printf '%s\n' "$TRIMMED" | grep -q '[^[:space:]]'; then
+if ! grep -q '[^[:space:]]' <<<"$TRIMMED"; then
     exit 0
 fi
 if [ -n "$EXIT_CODE" ]; then
