@@ -59,9 +59,13 @@ in_pipefail() {
         [ "$status" -eq 1 ] && [[ "$output" == *BLOCKED* ]] \
             || { echo "not denied: $c (status $status)"; printf '%s\n' "$output" | tail -5
                  echo "ARG_MAX=$(getconf ARG_MAX) stack=$(ulimit -s) bash=$BASH_VERSION"
-                 # Builtins only: any exec fails there. Flags, then every
-                 # exported name with its size.
-                 bash -c 'f() { local CMD="$1"; echo "flags=$- shellopts=$SHELLOPTS"; local v; for v in $(compgen -e) _; do echo "exp $v ${#v} $(( ${#v} + 0 )) len=${#!v}"; done; }; f "$(cat "$1")"' _ "$TEST_DIR/in" 2>&1 | while read -r l; do case "$l" in *len=[0-9][0-9][0-9][0-9][0-9]*|flags*) echo "$l";; esac; done
+                 # Which statement poisons the next exec: the local, $_, or $1?
+                 bash -c '
+                   a() { local CMD="$1"; /bin/true 2>/dev/null && echo "A local-then-exec ok" || echo "A local-then-exec FAIL"; }
+                   b() { local CMD="$1"; :; /bin/true 2>/dev/null && echo "B colon-reset ok" || echo "B colon-reset FAIL"; }
+                   c() { local CMD; CMD=$1; /bin/true 2>/dev/null && echo "C split-assign ok" || echo "C split-assign FAIL"; }
+                   d() { /bin/true 2>/dev/null && echo "D no-local ok" || echo "D no-local FAIL"; }
+                   x=$(cat "$1"); a "$x"; b "$x"; c "$x"; d "$x"; echo "_ is ${#_} long; env _ via declare: $(declare -p _ 2>&1 | cut -c1-30)"' _ "$TEST_DIR/in"
                  false; }
     done
 }
