@@ -24,10 +24,10 @@
       "url": "https://github.com/pulumi/agent-skills",
       "rationale": "Canonical Pulumi authoring patterns + migration workflows (Terraform→Pulumi, CloudFormation→Pulumi). Verified via `gh api repos/pulumi/agent-skills` on 2026-05-18 — 48★, last commit 2026-05-13, Apache-2.0, not archived. Pair with claude-base's `ops-infra-code` skill (module hierarchy, naming conventions, deploy workflow).",
       "condition": "always",
-      "pinnedRef": "82f222a529a499e8005a820000148cc5e28c934c",
+      "pinnedRef": "ed5c8c34dc0dc24dad2a82cb605641402f41b146",
       "trustTrack": "authority",
       "provenance": "Pulumi",
-      "lastVerified": "2026-10-31"
+      "lastVerified": "2026-12-06"
     }
   ],
   "outOfScope": [
