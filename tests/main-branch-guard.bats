@@ -13,7 +13,12 @@ load 'test_helper'
 
 GUARD="$BATS_TEST_DIRNAME/../scripts/hooks/main-branch-guard.sh"
 
-setup() { setup_test_dir; }
+setup() {
+    setup_test_dir
+    # The ignored-path cases read ignore rules: a developer's own global
+    # excludes (core.excludesFile, ~/.config/git/ignore) must not join them.
+    export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 XDG_CONFIG_HOME="$TEST_DIR/xdg"
+}
 teardown() { teardown_test_dir; }
 
 # init_repo <dir> <branch> — a minimal git repo with one commit on <branch>.
@@ -263,8 +268,8 @@ ignore_repo() {
 }
 
 @test "main-branch-guard: a FILE-glob rule in a force-added dir still branches" {
-    # docs/*.md ignores files, not the directory: docs/ itself is never
-    # "ignored", so the parent is asked for tracked files whatever the rule.
+    # docs/b.md is ignored by the same docs/*.md rule as the force-added
+    # docs/a.md: that rule's files are versioned by hand, so it still branches.
     skip_if_no_jq
     ignore_repo "$TEST_DIR/repo"
     guard_on "$TEST_DIR/repo" "$TEST_DIR/repo/docs/b.md"
@@ -281,6 +286,27 @@ ignore_repo() {
     guard_on "$TEST_DIR/repo" "$TEST_DIR/repo/notes/inner/f.txt"
     [ "$status" -eq 0 ]
     [ "$(git -C "$TEST_DIR/repo" rev-parse --abbrev-ref HEAD)" = "main" ]
+}
+
+@test "main-branch-guard: a nested repo under a FORCE-ADDED rule still leaves this one alone" {
+    # The motivating layout: .claude/ ignored with force-added rules, and a
+    # .claude/worktrees/<wt> checkout inside. The nested-repo test must run
+    # before the force-added one, or the outer repo branches for nothing.
+    skip_if_no_jq
+    ignore_repo "$TEST_DIR/repo"
+    init_repo "$TEST_DIR/repo/data/wt" main
+    guard_on "$TEST_DIR/repo" "$TEST_DIR/repo/data/wt/f.txt"
+    [ "$status" -eq 0 ]
+    [ "$(git -C "$TEST_DIR/repo" rev-parse --abbrev-ref HEAD)" = "main" ]
+}
+
+@test "main-branch-guard: an ignored HARD LINK to a tracked file still branches" {
+    skip_if_no_jq
+    ignore_repo "$TEST_DIR/repo"
+    ln "$TEST_DIR/repo/f.txt" "$TEST_DIR/repo/notes/f.txt"
+    guard_on "$TEST_DIR/repo" "$TEST_DIR/repo/notes/f.txt"
+    [ "$status" -eq 0 ]
+    [[ "$(git -C "$TEST_DIR/repo" rev-parse --abbrev-ref HEAD)" == feature/auto-* ]]
 }
 
 @test "main-branch-guard: an untracked, NOT ignored file still branches (control)" {
