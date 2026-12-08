@@ -125,6 +125,7 @@
 1040c75753fd57c68e9f2f702f0b22136d906e30175020ce4f064b637c9c335c .claude/commands/ops/ops-gitflow-hotfix.md
 104af8023e6afca9c946966773faed28db0464c77b8cf56e0ee150ba0198b3b5 .claude/skills/dev-flutter/SKILL.md
 105264cb951ba5ffa718978e66cbdd34d78258a0c46fd2886996d52d3399de3f .claude/skills/dev-auth/SKILL.md
+108380b8b9770d99688b5cc1bd249583b79fc84cee86c72b340268c508964f54 scripts/hooks/main-branch-guard.sh
 1097016b5cfb0d5e6ffbfabcc4c960924dea7fa772d60727368739710e4bbdb9 scripts/hooks/main-branch-guard.sh
 1097210a7f4d53165a76428fb670b8c3c3a1a3de015dd73466578a02778e8e53 .claude/agents/ops-deps.md
 109d171eba092c11f32228f052dbecfc45501144504d98984df59599e9cbae33 .claude/commands/doc/doc-api-spec.md
