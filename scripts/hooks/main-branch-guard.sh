@@ -20,9 +20,10 @@
 # reacts to what it does not guard is one the user learns to ignore. The same
 # holds for a path git IGNORES (a note under an ignored directory, an image, a
 # log): nothing there is ever committed. Not exempt, because a commit can still
-# carry it: a tracked file under an ignored pattern, a symlink, an ignored
-# directory that already holds tracked files (versioned with `git add -f`), a
-# path inside a nested repository, and any check git cannot answer.
+# carry it: a tracked file under an ignored pattern, a symlink, a new file in a
+# directory that already holds tracked files (versioned with `git add -f`),
+# and any check git cannot answer. An ignored path inside a nested repository
+# is left alone, like one outside: this repo's branch cannot hold it.
 #
 # Payload arrives on STDIN as JSON; the target is .tool_input.file_path (Edit,
 # Write, MultiEdit) or .tool_input.notebook_path (NotebookEdit). An UNREADABLE
