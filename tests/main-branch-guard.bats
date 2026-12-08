@@ -194,6 +194,91 @@ guard_on() {
     [ "$(git -C "$TEST_DIR/repo" rev-parse --abbrev-ref HEAD)" = "main" ]
 }
 
+# --- Ignored targets ----------------------------------------------------------
+# A write git will never commit (a note under an ignored directory, an image,
+# a log) branched the repository all the same, leaving a feature/auto-* equal
+# to main and a session context announcing a work branch with nothing to
+# commit. Only a path git IGNORES is left alone; a tracked file under an
+# ignored pattern is still tracked, so it still branches.
+
+# ignore_repo <dir> — init_repo plus an ignored dir holding one FORCE-tracked file.
+ignore_repo() {
+    init_repo "$1" main
+    printf 'data/\n*.log\n' > "$1/.gitignore"
+    mkdir -p "$1/data"
+    echo s > "$1/data/tracked.md"
+    git -C "$1" add -f .gitignore data/tracked.md
+    git -C "$1" commit -qm ignore
+}
+
+@test "main-branch-guard: a write under an ignored directory leaves main alone" {
+    skip_if_no_jq
+    ignore_repo "$TEST_DIR/repo"
+    guard_on "$TEST_DIR/repo" "$TEST_DIR/repo/data/note.md"
+    [ "$status" -eq 0 ]
+    [ "$(git -C "$TEST_DIR/repo" rev-parse --abbrev-ref HEAD)" = "main" ]
+    [ -z "$(git -C "$TEST_DIR/repo" for-each-ref 'refs/heads/feature/auto-*')" ]
+}
+
+@test "main-branch-guard: an ignored path not created yet, given relative, leaves main alone" {
+    skip_if_no_jq
+    ignore_repo "$TEST_DIR/repo"
+    guard_on "$TEST_DIR/repo" "data/new/deep.md"
+    [ "$status" -eq 0 ]
+    [ "$(git -C "$TEST_DIR/repo" rev-parse --abbrev-ref HEAD)" = "main" ]
+}
+
+@test "main-branch-guard: an ignored file pattern (*.log) leaves main alone" {
+    skip_if_no_jq
+    ignore_repo "$TEST_DIR/repo"
+    guard_on "$TEST_DIR/repo" "$TEST_DIR/repo/run.log"
+    [ "$status" -eq 0 ]
+    [ "$(git -C "$TEST_DIR/repo" rev-parse --abbrev-ref HEAD)" = "main" ]
+}
+
+@test "main-branch-guard: a TRACKED file under an ignored pattern still branches" {
+    # check-ignore WITHOUT --no-index: git commits a change to a tracked file
+    # whatever .gitignore says, so this edit is one the guard exists for.
+    skip_if_no_jq
+    ignore_repo "$TEST_DIR/repo"
+    guard_on "$TEST_DIR/repo" "$TEST_DIR/repo/data/tracked.md"
+    [ "$status" -eq 0 ]
+    [[ "$(git -C "$TEST_DIR/repo" rev-parse --abbrev-ref HEAD)" == feature/auto-* ]]
+}
+
+@test "main-branch-guard: an untracked, NOT ignored file still branches (control)" {
+    skip_if_no_jq
+    ignore_repo "$TEST_DIR/repo"
+    guard_on "$TEST_DIR/repo" "$TEST_DIR/repo/new.md"
+    [ "$status" -eq 0 ]
+    [[ "$(git -C "$TEST_DIR/repo" rev-parse --abbrev-ref HEAD)" == feature/auto-* ]]
+}
+
+@test "main-branch-guard: an ignored SYMLINK still branches (the write lands on its target)" {
+    skip_if_no_jq
+    ignore_repo "$TEST_DIR/repo"
+    ln -s ../f.txt "$TEST_DIR/repo/data/link.md"
+    guard_on "$TEST_DIR/repo" "$TEST_DIR/repo/data/link.md"
+    [ "$status" -eq 0 ]
+    [[ "$(git -C "$TEST_DIR/repo" rev-parse --abbrev-ref HEAD)" == feature/auto-* ]]
+}
+
+@test "main-branch-guard: a check-ignore that cannot answer still branches" {
+    # Fail toward protection: only an explicit "ignored" (exit 0) exempts.
+    # A git whose check-ignore dies (exit 128) must not read as "ignored".
+    skip_if_no_jq
+    ignore_repo "$TEST_DIR/repo"
+    local real_git
+    real_git=$(command -v git)
+    mkdir -p "$TEST_DIR/bin"
+    printf '#!/bin/sh\n[ "$1" = check-ignore ] && exit 128\nexec "%s" "$@"\n' "$real_git" > "$TEST_DIR/bin/git"
+    chmod +x "$TEST_DIR/bin/git"
+    jq -n --arg f "$TEST_DIR/repo/data/note.md" '{tool_name:"Write", tool_input:{file_path:$f}}' > "$TEST_DIR/in.json"
+    run bash -c "cd '$TEST_DIR/repo' && PATH='$TEST_DIR/bin:$PATH' bash '$GUARD' < '$TEST_DIR/in.json' 2>&1"
+    [ "$status" -eq 0 ]
+    [[ "$(git -C "$TEST_DIR/repo" rev-parse --abbrev-ref HEAD)" == feature/auto-* ]]
+}
+
 
 # --- Reuse today's empty auto branch -----------------------------------------
 # One branch per write left ~80 empty feature/auto-* behind across a fleet: the

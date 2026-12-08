@@ -72,11 +72,18 @@ abs_path() {
 }
 
 # Is the edit aimed somewhere this repository will never track? Unknown → no.
+# Two such places: outside the working tree, and a path git IGNORES (a note
+# under an ignored directory, an image, a log) — branching for either leaves a
+# feature/auto-* equal to main. `git check-ignore` runs WITHOUT --no-index, so
+# a tracked file under an ignored pattern counts as tracked and still branches,
+# and it matches paths that do not exist yet. Only its explicit "ignored"
+# (exit 0) exempts; a failure (128) guards. A symlink is never exempt: the
+# write lands on its target, which may be tracked.
 # Reads stdin, so it must be called at most once — and only on main/master,
 # which is why the envelope is never even read off a feature branch. Exiting
 # without draining stdin is already this hook's normal path (ALLOW_MAIN_EDIT
 # and the no-git case both do it).
-target_is_outside_repo() {
+target_is_untracked_for_good() {
   command -v jq >/dev/null 2>&1 || return 1
   _file=$(cat 2>/dev/null |
     jq -r '.tool_input.file_path // .tool_input.notebook_path // empty' 2>/dev/null ||
@@ -91,9 +98,11 @@ target_is_outside_repo() {
   # Quoted patterns: a path is a literal here, never a glob. The trailing `/`
   # keeps a sibling that merely shares a prefix (repo-notes vs repo) outside.
   case "$_abs" in
-    "$_top" | "$_top"/*) return 1 ;;
+    "$_top" | "$_top"/*) ;;
     *) return 0 ;;
   esac
+  [ ! -L "$_abs" ] || return 1
+  git check-ignore -q -- "$_abs" 2>/dev/null
 }
 
 BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)
@@ -107,7 +116,7 @@ if [ "$BRANCH" = "main" ] || [ "$BRANCH" = "master" ]; then
   # Claude Code 2.1.295 and refuses a legitimate edit from then on (its
   # onFailure is "block"), so every second spent here costs one way or the other.
   # Same semantics, none of the cost.
-  target_is_outside_repo && exit 0
+  target_is_untracked_for_good && exit 0
 
   # Reuse today's auto branch while it is exactly as this hook created it:
   # one branch per write left dozens of empty feature/auto-* per repository.
