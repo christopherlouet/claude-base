@@ -20,9 +20,9 @@
 # reacts to what it does not guard is one the user learns to ignore. The same
 # holds for a path git IGNORES (a note under an ignored directory, an image, a
 # log): nothing there is ever committed. Not exempt, because a commit can still
-# carry it: a tracked file under an ignored pattern, a symlink, a new file in a
-# directory that already holds tracked files (versioned with `git add -f`),
-# and any check git cannot answer. An ignored path inside a nested repository
+# carry it: a tracked file under an ignored pattern, a symlink, a new file
+# whose ignore rule already covers a force-added file (`git add -f`), and any
+# check git cannot answer. An ignored path inside a nested repository
 # is left alone, like one outside: this repo's branch cannot hold it.
 #
 # Payload arrives on STDIN as JSON; the target is .tool_input.file_path (Edit,
@@ -41,9 +41,11 @@ set -euo pipefail
 # Un-export every name this hook assigns: one the caller's shell exports
 # would carry the tool input into every program run here, and past 128 KB
 # each exec fails (E2BIG). tests/hooks-exported-names.bats derives the list.
-export -n BRANCH NEW_BRANCH _abs _b _d _file _head _ign _marks _n _now _p _parent _rc _rel _sha _stem _tail _top _up 2>/dev/null || true
+export -n BRANCH NEW_BRANCH TAB _abs _b _d _file _forced _head _marks _n _now _p _parent _rel _rule _sha _stem _tail _top _up 2>/dev/null || true
 
 [ "${ALLOW_MAIN_EDIT:-0}" = "1" ] && exit 0
+
+TAB=$(printf '\t')
 
 # No git → nothing to guard (a non-repo project edits freely).
 command -v git >/dev/null 2>&1 || exit 0
@@ -84,15 +86,16 @@ abs_path() {
 # a tracked file under an ignored pattern counts as tracked and still branches,
 # and it matches paths that do not exist yet. Only its explicit "ignored"
 # (exit 0) exempts; a failure (128) guards. A symlink is never exempt: the
-# write lands on its target, which may be tracked. Nor is a NEW file in a
-# directory versioned by force-add (`.claude/` or `docs/*.md` ignored, some
-# files `git add -f`'d): it is headed for a commit too. That is asked of two
-# directories, whatever made the file ignored: its parent, and its topmost
-# ignored ancestor (matched with --no-index and a trailing `/`, since without
-# --no-index git never calls a directory holding tracked files ignored). A
-# path that crosses a nested repository (a `.git` below this top: an ignored
-# `.claude/worktrees/` checkout, a vendored clone) is that repository's
-# business: like a path outside, branching THIS one could not hold the change.
+# write lands on its target, which may be tracked. Nor is a NEW file that the
+# SAME ignore rule as a force-added file covers (`.claude/`, `*.md` or
+# `docs/*.md` ignored, some files `git add -f`'d): the user versions that rule's
+# files by hand, so this one is headed for a commit too. Force-added files are
+# exactly the tracked AND ignored ones (`ls-files -ci --exclude-standard`), so
+# an un-ignored `!logs/.gitkeep` does not count. Every git answer other than
+# the expected one guards. An ignored path that crosses a nested repository (a
+# `.git` below this top: an ignored `.claude/worktrees/` checkout, a vendored
+# clone) is that repository's business: like a path outside, branching THIS
+# one could not hold the change.
 # Reads stdin, so it must be called at most once — and only on main/master,
 # which is why the envelope is never even read off a feature branch. Exiting
 # without draining stdin is already this hook's normal path (ALLOW_MAIN_EDIT
@@ -116,41 +119,31 @@ target_is_untracked_for_good() {
     *) return 0 ;;
   esac
   [ ! -L "$_abs" ] || return 1
-  git check-ignore -q -- "$_abs" 2>/dev/null || return 1
-  # Walk the directories between the top and the target, top-down, so the
-  # first ignored one met is the topmost. Every git answer other than the
-  # expected 0/1 (128: an error) guards.
-  _rel=${_abs#"$_top"/} _d=$_top _ign=""
+  # The rule that ignores the target: "source:line:pattern<TAB>path". Run
+  # from the top (-C) so a hook started in a subdirectory sees the same
+  # sources and lists every force-added file, not only those below it.
+  # -q decides; -v only names the rule. -v alone answers 0 for a path a
+  # negation (`!keep`) UN-ignores, printing that `!` rule: never trust it.
+  git -C "$_top" check-ignore -q -- "$_abs" 2>/dev/null || return 1
+  _rule=$(git -C "$_top" check-ignore -v -- "$_abs" 2>/dev/null) || return 1
+  _rule=${_rule%%"$TAB"*}
+  [ -n "$_rule" ] || return 1
+  _rel=${_abs#"$_top"/} _d=$_top
   while :; do
     case "$_rel" in */*) ;; *) break ;; esac
     _d="$_d/${_rel%%/*}" _rel=${_rel#*/}
     [ ! -e "$_d/.git" ] || return 0
-    if [ -z "$_ign" ]; then
-      _rc=0
-      git check-ignore -q --no-index -- "$_d/" 2>/dev/null || _rc=$?
-      case $_rc in 0) _ign=$_d ;; 1) ;; *) return 1 ;; esac
-    fi
   done
-  # $_d is now the parent (or the top, for a file at the root: never asked,
-  # it always holds tracked files). Tracked files there, or under the topmost
-  # ignored ancestor: force-add versioning, keep guarding.
-  if [ "$_d" != "$_top" ]; then
-    holds_tracked "$_d" && return 1
-    [ "$_rc" -eq 1 ] || return 1
-  fi
-  if [ -n "$_ign" ] && [ "$_ign" != "$_d" ]; then
-    holds_tracked "$_ign" && return 1
-    [ "$_rc" -eq 1 ] || return 1
-  fi
+  _forced=$(git -C "$_top" ls-files -ci --exclude-standard 2>/dev/null) || return 1
+  [ -n "$_forced" ] || return 0
+  _forced=$(printf '%s\n' "$_forced" |
+    git -C "$_top" check-ignore -v --no-index --stdin 2>/dev/null) || return 1
+  case "
+$_forced" in
+    *"
+$_rule$TAB"*) return 1 ;;
+  esac
   return 0
-}
-
-# holds_tracked <dir> — 0 when the index holds a file under <dir>, else
-# non-zero with the answer in $_rc: 1 (none) or 128 (git failed).
-holds_tracked() {
-  _rc=0
-  git ls-files --error-unmatch -- "$1" >/dev/null 2>&1 || _rc=$?
-  [ "$_rc" -eq 0 ]
 }
 
 BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)

@@ -201,16 +201,19 @@ guard_on() {
 # commit. Only a path git IGNORES is left alone; a tracked file under an
 # ignored pattern is still tracked, so it still branches.
 
-# ignore_repo <dir> — init_repo plus ignored paths: notes/ holds nothing
-# tracked; data/ (a dir rule) and docs/*.md (a FILE rule) each hold one
-# FORCE-tracked file (versioned with `git add -f`).
+# ignore_repo <dir> — init_repo plus ignored paths: notes/ and *.log cover
+# nothing tracked; data/ (a dir rule) and docs/*.md (a FILE rule) each cover
+# one FORCE-added file (`git add -f`); logs/* keeps logs/.gitkeep through a
+# negation, and un-ignores logs/keep.md the same way.
 ignore_repo() {
     init_repo "$1" main
-    printf 'notes/\ndata/\n*.log\ndocs/*.md\n' > "$1/.gitignore"
-    mkdir -p "$1/data" "$1/notes" "$1/docs"
+    printf 'notes/\ndata/\n*.log\ndocs/*.md\nlogs/*\n!logs/.gitkeep\n!logs/keep.md\n' > "$1/.gitignore"
+    mkdir -p "$1/data" "$1/notes" "$1/docs" "$1/logs"
     echo s > "$1/data/tracked.md"
     echo s > "$1/docs/a.md"
-    git -C "$1" add -f .gitignore data/tracked.md docs/a.md
+    : > "$1/logs/.gitkeep"
+    git -C "$1" add .gitignore logs/.gitkeep
+    git -C "$1" add -f data/tracked.md docs/a.md
     git -C "$1" commit -qm ignore
 }
 
@@ -309,20 +312,20 @@ guard_failing_git() {
     run bash -c "cd '$TEST_DIR/repo' && PATH='$TEST_DIR/bin:$PATH' bash '$GUARD' < '$TEST_DIR/in.json' 2>&1"
 }
 
-@test "main-branch-guard: a check-ignore that cannot answer still branches" {
-    # Fail toward protection: only an explicit "ignored" (exit 0) exempts.
-    # A git whose check-ignore dies (exit 128) must not read as "ignored".
+# Fail toward protection: each git call the exemption rests on is failed in
+# turn (exit 128), alone, on a target the real git would exempt.
+@test "main-branch-guard: check-ignore -q that cannot answer still branches" {
     skip_if_no_jq
     ignore_repo "$TEST_DIR/repo"
-    guard_failing_git 'check-ignore*' "$TEST_DIR/repo/notes/note.md"
+    guard_failing_git '*"check-ignore -q -- "*' "$TEST_DIR/repo/notes/note.md"
     [ "$status" -eq 0 ]
     [[ "$(git -C "$TEST_DIR/repo" rev-parse --abbrev-ref HEAD)" == feature/auto-* ]]
 }
 
-@test "main-branch-guard: an ancestor check-ignore that cannot answer still branches" {
+@test "main-branch-guard: check-ignore -v that cannot answer still branches" {
     skip_if_no_jq
     ignore_repo "$TEST_DIR/repo"
-    guard_failing_git '*--no-index*' "$TEST_DIR/repo/notes/sub/note.md"
+    guard_failing_git '*"check-ignore -v -- "*' "$TEST_DIR/repo/notes/note.md"
     [ "$status" -eq 0 ]
     [[ "$(git -C "$TEST_DIR/repo" rev-parse --abbrev-ref HEAD)" == feature/auto-* ]]
 }
@@ -330,7 +333,65 @@ guard_failing_git() {
 @test "main-branch-guard: an ls-files that cannot answer still branches" {
     skip_if_no_jq
     ignore_repo "$TEST_DIR/repo"
-    guard_failing_git 'ls-files*' "$TEST_DIR/repo/notes/note.md"
+    guard_failing_git '*ls-files*' "$TEST_DIR/repo/notes/note.md"
+    [ "$status" -eq 0 ]
+    [[ "$(git -C "$TEST_DIR/repo" rev-parse --abbrev-ref HEAD)" == feature/auto-* ]]
+}
+
+@test "main-branch-guard: the force-added rules check that cannot answer still branches" {
+    skip_if_no_jq
+    ignore_repo "$TEST_DIR/repo"
+    guard_failing_git '*--no-index*' "$TEST_DIR/repo/notes/note.md"
+    [ "$status" -eq 0 ]
+    [[ "$(git -C "$TEST_DIR/repo" rev-parse --abbrev-ref HEAD)" == feature/auto-* ]]
+}
+
+@test "main-branch-guard: with the real git, that same target leaves main (control)" {
+    skip_if_no_jq
+    ignore_repo "$TEST_DIR/repo"
+    guard_failing_git 'no-such-call*' "$TEST_DIR/repo/notes/note.md"
+    [ "$status" -eq 0 ]
+    [ "$(git -C "$TEST_DIR/repo" rev-parse --abbrev-ref HEAD)" = "main" ]
+}
+
+@test "main-branch-guard: a log beside a kept .gitkeep (logs/* + !logs/.gitkeep) leaves main alone" {
+    # .gitkeep is tracked but NOT ignored (the negation): it is no force-add.
+    skip_if_no_jq
+    ignore_repo "$TEST_DIR/repo"
+    guard_on "$TEST_DIR/repo" "$TEST_DIR/repo/logs/run.log"
+    [ "$status" -eq 0 ]
+    [ "$(git -C "$TEST_DIR/repo" rev-parse --abbrev-ref HEAD)" = "main" ]
+}
+
+@test "main-branch-guard: a NEW file a negation un-ignores still branches" {
+    # `check-ignore -v` answers 0 for it, printing the `!` rule: -q decides.
+    skip_if_no_jq
+    ignore_repo "$TEST_DIR/repo"
+    guard_on "$TEST_DIR/repo" "$TEST_DIR/repo/logs/keep.md"
+    [ "$status" -eq 0 ]
+    [[ "$(git -C "$TEST_DIR/repo" rev-parse --abbrev-ref HEAD)" == feature/auto-* ]]
+}
+
+@test "main-branch-guard: a root-level glob with a force-added file still branches" {
+    # *.cfg ignores files anywhere, the top included; a.cfg is force-added.
+    skip_if_no_jq
+    ignore_repo "$TEST_DIR/repo"
+    printf '*.cfg\n' >> "$TEST_DIR/repo/.gitignore"
+    echo s > "$TEST_DIR/repo/a.cfg"
+    git -C "$TEST_DIR/repo" add .gitignore && git -C "$TEST_DIR/repo" add -f a.cfg
+    git -C "$TEST_DIR/repo" commit -qm cfg
+    guard_on "$TEST_DIR/repo" "$TEST_DIR/repo/sub/b.cfg"
+    [ "$status" -eq 0 ]
+    [[ "$(git -C "$TEST_DIR/repo" rev-parse --abbrev-ref HEAD)" == feature/auto-* ]]
+}
+
+@test "main-branch-guard: a hook started in a subdirectory still sees force-added files above it" {
+    # ls-files lists only the cwd's subtree unless run from the top (-C).
+    skip_if_no_jq
+    ignore_repo "$TEST_DIR/repo"
+    mkdir -p "$TEST_DIR/repo/notes"
+    jq -n --arg f "$TEST_DIR/repo/docs/b.md" '{tool_name:"Write", tool_input:{file_path:$f}}' > "$TEST_DIR/in.json"
+    run bash -c "cd '$TEST_DIR/repo/notes' && bash '$GUARD' < '$TEST_DIR/in.json' 2>&1"
     [ "$status" -eq 0 ]
     [[ "$(git -C "$TEST_DIR/repo" rev-parse --abbrev-ref HEAD)" == feature/auto-* ]]
 }
