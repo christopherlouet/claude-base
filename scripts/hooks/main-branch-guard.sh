@@ -17,7 +17,13 @@
 # path, so editing a file outside the working tree — a dotfile in $HOME, another
 # project — used to branch this repo for a change it will never contain, leaving
 # an empty `feature/auto-…` for the user to notice and delete. A guard that
-# reacts to what it does not guard is one the user learns to ignore.
+# reacts to what it does not guard is one the user learns to ignore. The same
+# holds for a path git IGNORES (a note under an ignored directory, an image, a
+# log): nothing there is ever committed. Not exempt, because a commit can still
+# carry it: a tracked file under an ignored pattern, a symlink, a new file
+# whose ignore rule already covers a force-added file (`git add -f`), and any
+# check git cannot answer. An ignored path inside a nested repository
+# is left alone, like one outside: this repo's branch cannot hold it.
 #
 # Payload arrives on STDIN as JSON; the target is .tool_input.file_path (Edit,
 # Write, MultiEdit) or .tool_input.notebook_path (NotebookEdit). An UNREADABLE
@@ -35,9 +41,11 @@ set -euo pipefail
 # Un-export every name this hook assigns: one the caller's shell exports
 # would carry the tool input into every program run here, and past 128 KB
 # each exec fails (E2BIG). tests/hooks-exported-names.bats derives the list.
-export -n BRANCH NEW_BRANCH _abs _b _file _head _marks _n _now _p _parent _sha _stem _tail _top _up 2>/dev/null || true
+export -n BRANCH NEW_BRANCH TAB _abs _b _d _file _forced _head _marks _n _now _p _parent _rel _rule _sha _stem _tail _top _up 2>/dev/null || true
 
 [ "${ALLOW_MAIN_EDIT:-0}" = "1" ] && exit 0
+
+TAB=$(printf '\t')
 
 # No git → nothing to guard (a non-repo project edits freely).
 command -v git >/dev/null 2>&1 || exit 0
@@ -72,11 +80,27 @@ abs_path() {
 }
 
 # Is the edit aimed somewhere this repository will never track? Unknown → no.
+# Two such places: outside the working tree, and a path git IGNORES (a note
+# under an ignored directory, an image, a log) — branching for either leaves a
+# feature/auto-* equal to main. `git check-ignore` runs WITHOUT --no-index, so
+# a tracked file under an ignored pattern counts as tracked and still branches,
+# and it matches paths that do not exist yet. Only its explicit "ignored"
+# (exit 0) exempts; a failure (128) guards. A symlink is never exempt: the
+# write lands on its target, which may be tracked; nor a hard link. Nor is a NEW file that the
+# SAME ignore rule as a force-added file covers (`.claude/`, `*.md` or
+# `docs/*.md` ignored, some files `git add -f`'d): the user versions that rule's
+# files by hand, so this one is headed for a commit too. Force-added files are
+# exactly the tracked AND ignored ones (`ls-files -ci --exclude-standard`), so
+# an un-ignored `!logs/.gitkeep` does not count. Every git answer other than
+# the expected one guards. An ignored path that crosses a nested repository (a
+# `.git` below this top: an ignored `.claude/worktrees/` checkout, a vendored
+# clone) is that repository's business: like a path outside, branching THIS
+# one could not hold the change.
 # Reads stdin, so it must be called at most once — and only on main/master,
 # which is why the envelope is never even read off a feature branch. Exiting
 # without draining stdin is already this hook's normal path (ALLOW_MAIN_EDIT
 # and the no-git case both do it).
-target_is_outside_repo() {
+target_is_untracked_for_good() {
   command -v jq >/dev/null 2>&1 || return 1
   _file=$(cat 2>/dev/null |
     jq -r '.tool_input.file_path // .tool_input.notebook_path // empty' 2>/dev/null ||
@@ -91,9 +115,40 @@ target_is_outside_repo() {
   # Quoted patterns: a path is a literal here, never a glob. The trailing `/`
   # keeps a sibling that merely shares a prefix (repo-notes vs repo) outside.
   case "$_abs" in
-    "$_top" | "$_top"/*) return 1 ;;
+    "$_top" | "$_top"/*) ;;
     *) return 0 ;;
   esac
+  [ ! -L "$_abs" ] || return 1
+  # Nor a hard link (link count > 1): the write changes every name of the file,
+  # and one of them may be tracked.
+  [ ! -e "$_abs" ] || [ -z "$(find "$_abs" -prune -links +1 2>/dev/null)" ] || return 1
+  # The rule that ignores the target: "source:line:pattern<TAB>path". Run
+  # from the top (-C) so a hook started in a subdirectory sees the same
+  # sources and lists every force-added file, not only those below it.
+  # -q decides; -v only names the rule. -v alone answers 0 for a path a
+  # negation (`!keep`) UN-ignores, printing that `!` rule: never trust it.
+  git -C "$_top" check-ignore -q -- "$_abs" 2>/dev/null || return 1
+  _rule=$(git -C "$_top" check-ignore -v -- "$_abs" 2>/dev/null) || return 1
+  _rule=${_rule%%"$TAB"*}
+  [ -n "$_rule" ] || return 1
+  _rel=${_abs#"$_top"/} _d=$_top
+  while :; do
+    case "$_rel" in */*) ;; *) break ;; esac
+    _d="$_d/${_rel%%/*}" _rel=${_rel#*/}
+    [ ! -e "$_d/.git" ] || return 0
+  done
+  # Cost, measured: 0.2 s for both calls on a 205,000-entry index with 5,000
+  # force-added files, and only on a write to an ignored path on main.
+  _forced=$(git -C "$_top" ls-files -ci --exclude-standard 2>/dev/null) || return 1
+  [ -n "$_forced" ] || return 0
+  _forced=$(printf '%s\n' "$_forced" |
+    git -C "$_top" check-ignore -v --no-index --stdin 2>/dev/null) || return 1
+  case "
+$_forced" in
+    *"
+$_rule$TAB"*) return 1 ;;
+  esac
+  return 0
 }
 
 BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)
@@ -107,7 +162,7 @@ if [ "$BRANCH" = "main" ] || [ "$BRANCH" = "master" ]; then
   # Claude Code 2.1.295 and refuses a legitimate edit from then on (its
   # onFailure is "block"), so every second spent here costs one way or the other.
   # Same semantics, none of the cost.
-  target_is_outside_repo && exit 0
+  target_is_untracked_for_good && exit 0
 
   # Reuse today's auto branch while it is exactly as this hook created it:
   # one branch per write left dozens of empty feature/auto-* per repository.
