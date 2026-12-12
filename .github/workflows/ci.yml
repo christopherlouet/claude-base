@@ -193,19 +193,27 @@ jobs:
         uses: bats-core/bats-action@3566550e0f594451ac0f58fcbfdeca93aa29a45e # 4.1.0
 
       # mawk is a "required" Ubuntu package, so the runner already has it (the
-      # script exits 2 if not). busybox is fetched like gitleaks above: pinned
-      # static binary + SHA-256, no sudo. Upstream publishes no checksum, so the
-      # hash was taken on first download (2026-09-27) and is what gets trusted.
-      - name: Install busybox (pinned static binary + SHA-256)
+      # script exits 2 if not). busybox comes from Ubuntu's own archive, not
+      # busybox.net: GitHub runners stopped reaching busybox.net on 2026-12-12
+      # (curl exit 28, twice). Pinned .deb from noble's release pocket (pool
+      # files for a release are never removed) + SHA-256, unpacked without sudo.
+      # The hash is the one in noble's main/binary-amd64 Packages index, whose
+      # hash is in InRelease, checked with gpgv against the Ubuntu archive key
+      # (2026-12-12) — so it is Ubuntu's checksum, not a first-download one.
+      - name: Install busybox (pinned Ubuntu .deb + SHA-256)
         run: |
           set -euo pipefail
-          BB_URL=https://busybox.net/downloads/binaries/1.35.0-x86_64-linux-musl/busybox
-          BB_SHA256=6e123e7f3202a8c1e9b1f94d8941580a25135382b99e8d3e34fb858bba311348
+          BB_URL=https://archive.ubuntu.com/ubuntu/pool/main/b/busybox/busybox-static_1.36.1-6ubuntu3_amd64.deb
+          BB_SHA256=9936a597976a42088f977bfb204b84f02615feb42bb732ff1fdb8bef5b5c13f4
+          tmp=$(mktemp -d)
+          curl -fsSL --retry 3 -o "$tmp/busybox.deb" "$BB_URL"
+          echo "${BB_SHA256}  $tmp/busybox.deb" | sha256sum -c -
+          dpkg-deb -x "$tmp/busybox.deb" "$tmp/x"
           mkdir -p "$HOME/.local/bin"
-          curl -fsSL -o "$HOME/.local/bin/busybox" "$BB_URL"
-          echo "${BB_SHA256}  $HOME/.local/bin/busybox" | sha256sum -c -
-          chmod +x "$HOME/.local/bin/busybox"
+          install -m 755 "$tmp/x/usr/bin/busybox" "$HOME/.local/bin/busybox"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          banner=$("$HOME/.local/bin/busybox" 2>&1 || true)
+          echo "${banner%%$'\n'*}"
 
       - name: Replay the policy suites under mawk and busybox
         run: ./scripts/awk-portability.sh mawk busybox
