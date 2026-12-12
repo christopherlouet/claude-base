@@ -655,3 +655,15 @@ run_from() {
     run_from "$TEST_DIR/proj" "git -C $TEST_DIR/green push || (git -C $TEST_DIR/proj push)"
     [ "$status" -eq 2 ]
 }
+
+# git -C calls chdir(): `..` is taken from the physical directory, not the
+# shell's logical one.
+@test "pre-push-ci: git -C .. after a cd through a symlink is physical, as git does" {
+    mkdir -p "$TEST_DIR/phys/data/proj" "$TEST_DIR/home"
+    printf '{ "scripts": { "test": "exit 1" } }' > "$TEST_DIR/phys/data/package.json"
+    printf '{ "scripts": { "test": "echo GREEN-SUITE-RAN" } }' > "$TEST_DIR/home/package.json"
+    ln -s "$TEST_DIR/phys/data/proj" "$TEST_DIR/home/link"
+    run_from "$TEST_DIR/home" "cd link && git -C .. push" "$TEST_DIR/home"
+    [ "$status" -eq 2 ]
+    [[ "$output" != *"GREEN-SUITE-RAN"* ]]
+}

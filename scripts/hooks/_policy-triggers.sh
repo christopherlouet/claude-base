@@ -121,7 +121,7 @@ git_push_target_dir() {
         while [ "$i" -lt "${#toks[@]}" ]; do
           case "${toks[i]}" in
             push) break ;;
-            -C) arg=$(_ppt_resolve_dir "$arg" "${toks[i + 1]:-}") || return 1; i=$((i + 2)) ;;
+            -C) arg=$(_ppt_resolve_dir "$arg" "${toks[i + 1]:-}" -P) || return 1; i=$((i + 2)) ;;
             -c|--namespace|--super-prefix|--config-env) i=$((i + 2)) ;;
             --git-dir|--git-dir=*|--work-tree|--work-tree=*) return 1 ;;
             -*) i=$((i + 1)) ;;
@@ -171,7 +171,8 @@ _ppt_is_complex() {
   grep -qE "[#|&(){}<>\`\$'\"\\\\]|(^|[[:space:]])(if|then|else|elif|fi|case|esac|for|while|until|do|done|select|function|exec|eval|source|builtin|\.)([[:space:]]|$)" <<<"$1"
 }
 
-# _ppt_resolve_dir <base> <arg>: absolute physical path of <arg> from <base>,
+# _ppt_resolve_dir <base> <arg> [-P]: absolute path of <arg> from <base>, logical
+# as the shell's cd, or physical with -P,
 # or 1 if <arg> needs the shell to expand it or names no directory. An empty
 # <base> (already unknown) stays unknown unless <arg> is absolute.
 _ppt_resolve_dir() {
@@ -193,7 +194,9 @@ _ppt_resolve_dir() {
     *) [ -n "$base" ] || return 1; p="$base/$arg" ;;
   esac
   # Logical, as the shell's own cd: a later `cd ..` crosses back a symlink.
-  (cd -- "$p" 2>/dev/null && pwd)
+  # -P for `git -C`: git calls chdir(), which takes `..` physically.
+  if [ "${3:-}" = -P ]; then (cd -P -- "$p" 2>/dev/null && pwd -P)
+  else (cd -- "$p" 2>/dev/null && pwd); fi
 }
 
 # Trigger on the common deploy invocations. An earlier pattern required the
