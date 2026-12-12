@@ -68,7 +68,7 @@ is_git_push_command() {
 # Prints, one per line, the directories the `git … push` commands of <cmd> run
 # in, starting from <base>: each `cd`/`pushd DIR` before a push applies, a
 # `git -C DIR` applies to its own git only, and a `( … )` subshell's cd ends
-# with it. A cd in a pipeline or in the background changes nothing. Returns 1
+# with it. A cd in a pipeline or sent to the background changes nothing. Returns 1
 # when it cannot tell: a variable or substitution, a quoted path with a space,
 # `cd -`, `popd`, a missing dir, a heredoc, a quoted parenthesis, a cd it did
 # not parse (`xargs cd`), GIT_DIR/GIT_WORK_TREE or --git-dir/--work-tree, no
@@ -83,7 +83,7 @@ git_push_target_dir() {
   if grep -qE "'[^']*[()][^']*'|\"[^\"]*[()][^\"]*\"" <<<"$cmd"; then return 1; fi
   cmd=${cmd//>&/>}; cmd=${cmd//<&/<}; cmd=${cmd//&>/>}
   cmd=${cmd//&&/$'\n'}; cmd=${cmd//||/$'\n'}; cmd=${cmd//;/$'\n'}
-  cmd=${cmd//|/$'\n|\n'}; cmd=${cmd//&/$'\n|\n'}
+  cmd=${cmd//|/$'\n|\n'}; cmd=${cmd//&/$'\n&\n'}
   cmd=${cmd//(/$'\n(\n'}; cmd=${cmd//)/$'\n)\n'}
   prev=$dir
   while IFS= read -r seg; do
@@ -94,6 +94,7 @@ git_push_target_dir() {
       "(") stack[depth]=$dir; depth=$((depth + 1)); continue ;;
       ")") if [ "$depth" -gt 0 ]; then depth=$((depth - 1)); dir=${stack[depth]}; fi; continue ;;
       "|") dir=$prev; pipe=1; continue ;;
+      "&") dir=$prev; continue ;;
     esac
     prev=$dir
     gdir=$dir

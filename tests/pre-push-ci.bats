@@ -435,3 +435,15 @@ run_from() {
     run_from "$TEST_DIR/proj" "(cd $TEST_DIR/empty) && git push"
     [ "$status" -eq 2 ]
 }
+
+@test "pre-push-ci: a cd on the right of a pipe does not move the push" {
+    mk_red_project; mk_green_project
+    run_from "$TEST_DIR/proj" "echo x | cd $TEST_DIR/green; git push"
+    [ "$status" -eq 2 ]
+}
+
+@test "pre-push-ci: a cd after a background job still moves the push" {
+    mk_red_project; mk_green_project
+    run_from "$TEST_DIR/green" "true & cd $TEST_DIR/proj && git push"
+    [ "$status" -eq 2 ]
+}
