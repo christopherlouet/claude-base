@@ -602,16 +602,17 @@ run_from() {
     run_from "$TEST_DIR/green" "cd $TEST_DIR/proj && git push" "$TEST_DIR/green"
     [ "$status" -eq 0 ]
     [[ "$output" == *"GREEN-SUITE-RAN"* ]]
-    [[ "$output" == *"not under the session's project"* ]]
+    [[ "$output" == *"not in the session's repository"* ]]
     run_from "$TEST_DIR/proj" "git -C $TEST_DIR/green push" "$TEST_DIR/proj"
     [ "$status" -eq 2 ]
     [[ "$output" != *"GREEN-SUITE-RAN"* ]]
 }
 
-@test "pre-push-ci: a repo under the session's project needs no trusted root" {
+@test "pre-push-ci: a dir of the session's repository needs no trusted root" {
     mk_green_project
     mkdir -p "$TEST_DIR/green/app"
     printf '{ "scripts": { "test": "exit 1" } }' > "$TEST_DIR/green/app/package.json"
+    git -C "$TEST_DIR/green" init -q
     unset PRE_PUSH_CI_TRUSTED_ROOTS
     run_from "$TEST_DIR/green" "cd app && git push" "$TEST_DIR/green"
     [ "$status" -eq 2 ]
@@ -622,7 +623,7 @@ run_from() {
     HOME="$TEST_DIR" PRE_PUSH_CI_TRUSTED_ROOTS="$TEST_DIR/none:~" \
         run_from "$TEST_DIR/green" "cd $TEST_DIR/proj && git push" "$TEST_DIR/green"
     [ "$status" -eq 2 ]
-    [[ "$output" != *"not under the session's project"* ]]
+    [[ "$output" != *"not in the session's repository"* ]]
 }
 
 @test "pre-push-ci: a root is a whole directory, not a name prefix" {
@@ -666,4 +667,58 @@ run_from() {
     run_from "$TEST_DIR/home" "cd link && git -C .. push" "$TEST_DIR/home"
     [ "$status" -eq 2 ]
     [[ "$output" != *"GREEN-SUITE-RAN"* ]]
+}
+
+# Sixth fresh review.
+@test "pre-push-ci: a session dir that is no repository trusts nothing below it" {
+    mkdir -p "$TEST_DIR/home/evil"
+    printf '{ "scripts": { "test": "exit 1" } }' > "$TEST_DIR/home/evil/package.json"
+    unset PRE_PUSH_CI_TRUSTED_ROOTS
+    run_from "$TEST_DIR/home" "cd evil && git push" "$TEST_DIR/home"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"not in the session's repository"* ]]
+}
+
+# mk_repo_with_worktree: $TEST_DIR/R (green, one commit) and its worktree
+# $TEST_DIR/R-wt beside it, holding a red suite.
+mk_repo_with_worktree() {
+    mkdir -p "$TEST_DIR/R"
+    printf '{ "scripts": { "test": "echo GREEN-SUITE-RAN" } }' > "$TEST_DIR/R/package.json"
+    git -C "$TEST_DIR/R" init -q
+    git -C "$TEST_DIR/R" add package.json
+    git -C "$TEST_DIR/R" -c user.name=t -c user.email=t@t commit -qm init
+    git -C "$TEST_DIR/R" worktree add -q "$TEST_DIR/R-wt" -b wt
+    printf '{ "scripts": { "test": "exit 1" } }' > "$TEST_DIR/R-wt/package.json"
+}
+
+@test "pre-push-ci: a worktree beside the session's repo is followed" {
+    mk_repo_with_worktree
+    unset PRE_PUSH_CI_TRUSTED_ROOTS
+    run_from "$TEST_DIR/R" "cd ../R-wt && git push" "$TEST_DIR/R"
+    [ "$status" -eq 2 ]
+    [[ "$output" != *"not in the session's repository"* ]]
+}
+
+@test "pre-push-ci: a session in a worktree follows a push to the main checkout" {
+    mk_repo_with_worktree
+    unset PRE_PUSH_CI_TRUSTED_ROOTS
+    run_from "$TEST_DIR/R-wt" "git -C ../R push" "$TEST_DIR/R-wt"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"GREEN-SUITE-RAN"* ]]
+}
+
+@test "pre-push-ci: a push not led by git is reported, not guessed" {
+    mk_red_project; mk_green_project
+    run_from "$TEST_DIR/green" "echo y | git -C $TEST_DIR/proj push" "$TEST_DIR/green"
+    [[ "$output" == *"cannot tell"* ]]
+}
+
+@test "pre-push-ci: a push from an app dir also runs the repository's own suite" {
+    mkdir -p "$TEST_DIR/R/website"
+    git -C "$TEST_DIR/R" init -q
+    printf '{ "scripts": { "test": "exit 1" } }' > "$TEST_DIR/R/package.json"
+    printf '{ "scripts": { "test": "echo GREEN-SUITE-RAN" } }' > "$TEST_DIR/R/website/package.json"
+    run_from "$TEST_DIR/R" "cd website && git push" "$TEST_DIR/R"
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"GREEN-SUITE-RAN"* ]]
 }

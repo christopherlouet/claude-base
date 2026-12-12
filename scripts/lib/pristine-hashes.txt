@@ -491,6 +491,7 @@
 35a1cb71e1a63d54090ae39a5bb032ec5a078cde793ea7e62f65762dd91bcd20 .claude/skills/ops-opnsense/SKILL.md
 35b08e36893a10ff5a2f331690c8dbf0da96bd97b4153aa9d0be19f6d5135743 .claude/skills/web-scraping/SKILL.md
 35bb361ca1009b9ffa7a72a45ab5d9b7b0b8b2432e6f060da67c92546fef0fd2 .claude/commands/ops/ops-observability-stack.md
+35d31ebb68d14e63c611bd1ac3f1ff53121ccf39e40e33503814187120921392 scripts/hooks/pre-push-ci.sh
 35f0eb1ea21ed0abe20f616fdb4a80ba1afa8f1015a0b2c645b473083bec612e .claude/commands/ops-ci.md
 35f0eb1ea21ed0abe20f616fdb4a80ba1afa8f1015a0b2c645b473083bec612e .claude/commands/ops/ops-ci.md
 35f216c90969b08507edd768973bf41ad9c879143d86bf9edc071a6a66598d9d .claude/agents/qa-coverage.md
@@ -810,6 +811,7 @@
 5c51188961a0bbc0c8f1752cb3ac8587d52385e081db8efc9d5745aa0b021ca6 scripts/hooks/post-edit-typecheck-and-lint.sh
 5c679e2f436172572fcb120ff3d961da2940a7b940ffaa0de99e818402e1f849 .claude/commands/ops/ops-backup.md
 5c67ab3911c4f39eb811427a69575d3b4b886401be8dbac91c83cba617f3ef96 .claude/commands/ops/ops-k8s.md
+5c75cc0a789e4c0d600f2181eab0a25fa266811768fb23f4374b7f119575de5a scripts/hooks/_policy-triggers.sh
 5c78117b1d4c1d30b8cfbea045cfca9aa01ba0d1851ea2054da89fa4074ce5e9 scripts/hooks/prompt-context.sh
 5c823e02270e1317e5bfb3e1c246d8d76aab3490ddb14261179a3733fa5c886d .claude/templates/opnsense/examples/orange-box-dmz/main.tf
 5ca5f50d34711a22b78344570fd7c303aa5b35a69147bdd2b934d0778cb5ea2c .claude/commands/qa/qa-responsive.md

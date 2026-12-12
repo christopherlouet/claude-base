@@ -111,24 +111,20 @@ git_push_target_dir() {
         esac
       done
       t=${toks[i]:-}
-      if [ "${t##*/}" != git ]; then
-        # A push it cannot read (`cd x & git push`, `(git push)`): only safe
-        # when nothing in the command could have moved it.
-        _ppt_mentions_dir_change "$prefix$seg" && return 1
-        arg=$dir
-      else
-        arg=$dir; i=$((i + 1))
-        while [ "$i" -lt "${#toks[@]}" ]; do
-          case "${toks[i]}" in
-            push) break ;;
-            -C) arg=$(_ppt_resolve_dir "$arg" "${toks[i + 1]:-}" -P) || return 1; i=$((i + 2)) ;;
-            -c|--namespace|--super-prefix|--config-env) i=$((i + 2)) ;;
-            --git-dir|--git-dir=*|--work-tree|--work-tree=*) return 1 ;;
-            -*) i=$((i + 1)) ;;
-            *) return 1 ;;
-          esac
-        done
-      fi
+      # A push not led by git (`echo y | git -C a push`, `sudo -u x git
+      # push`, `cd x & git push`) is not read: keep the old behaviour.
+      [ "${t##*/}" = git ] || return 1
+      arg=$dir; i=$((i + 1))
+      while [ "$i" -lt "${#toks[@]}" ]; do
+        case "${toks[i]}" in
+          push) break ;;
+          -C) arg=$(_ppt_resolve_dir "$arg" "${toks[i + 1]:-}" -P) || return 1; i=$((i + 2)) ;;
+          -c|--namespace|--super-prefix|--config-env) i=$((i + 2)) ;;
+          --git-dir|--git-dir=*|--work-tree|--work-tree=*) return 1 ;;
+          -*) i=$((i + 1)) ;;
+          *) return 1 ;;
+        esac
+      done
       case $'\n'"$found" in *$'\n'"$arg"$'\n'*) ;; *) found="$found$arg"$'\n' ;; esac
     else
       read -r -a toks <<<"$seg" || true

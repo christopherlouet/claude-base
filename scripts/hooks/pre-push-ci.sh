@@ -20,7 +20,7 @@ set -u
 # Un-export every name this hook assigns: one the caller's shell exports
 # would carry the tool input into every program run here, and past 128 KB
 # each exec fails (E2BIG). tests/hooks-exported-names.bats derives the list.
-export -n CMD FAILED INPUT NODE_RUN NPM_PLACEHOLDER _base _dir _done _session _session_top _target _targets _top d n rc root roots 2>/dev/null || true
+export -n CMD FAILED INPUT NODE_RUN NPM_PLACEHOLDER _base _dir _dirs _done _session _session_git _target _targets _top c d n rc root roots 2>/dev/null || true
 
 [ "${SKIP_PRE_PUSH_CI:-0}" = "1" ] && exit 0
 command -v jq >/dev/null 2>&1 || exit 0
@@ -153,29 +153,41 @@ elif [ -f go.mod ]; then
 fi
 }
 
-# Where the suite runs for a push from <dir>: <dir> itself, or the
-# repository's top level when <dir> holds no stack file (`cd scripts && git
-# push`); a monorepo's app/ keeps its own package.json. Physical path, so one
-# repository reached through a symlink runs once.
-ci_dir_for() {
-  local +x d=$1
-  if [ ! -f "$1/package.json" ] && [ ! -f "$1/pyproject.toml" ] \
-     && [ ! -f "$1/requirements.txt" ] && [ ! -f "$1/go.mod" ]; then
-    d=$(git -C "$1" rev-parse --show-toplevel 2>/dev/null) || d=$1
+# Where the suites run for a push from <dir>: <dir> itself when it holds a
+# stack file (a monorepo's app/), and the repository's top level, since the
+# push sends the whole repository. Physical paths, so one repository reached
+# through a symlink runs once.
+ci_dirs_for() {
+  local +x d
+  if [ -f "$1/package.json" ] || [ -f "$1/pyproject.toml" ] \
+     || [ -f "$1/requirements.txt" ] || [ -f "$1/go.mod" ]; then
+    (cd -P -- "$1" 2>/dev/null && pwd -P)
   fi
-  cd -P -- "$d" 2>/dev/null && pwd -P
+  d=$(git -C "$1" rev-parse --show-toplevel 2>/dev/null) || d=$1
+  (cd -P -- "$d" 2>/dev/null && pwd -P)
+}
+
+# The repository's object store, shared by all its worktrees (physical).
+git_common_dir() {
+  local +x c
+  c=$(git -C "$1" rev-parse --git-common-dir 2>/dev/null) || return 1
+  case "$c" in /*) ;; *) c=$1/$c ;; esac
+  (cd -P -- "$c" 2>/dev/null && pwd -P)
 }
 
 # The hook runs before the user approves the command, so the command's text
-# must not pick which code runs: a repository is followed only under the
-# session's project (its worktrees included) or a root listed in
-# PRE_PUSH_CI_TRUSTED_ROOTS (colon-separated, a leading ~ is HOME). Any other
+# must not pick which code runs: a repository is followed only when it is the
+# session's repository (any of its worktrees) or lies under a root listed in
+# PRE_PUSH_CI_TRUSTED_ROOTS (colon-separated, a leading ~ is HOME). A session
+# directory that is no repository trusts nothing by itself. Any other target
 # is checked in the session's directory, as before.
 _session=$(cd -P -- "${_base:-$PWD}" 2>/dev/null && pwd -P) || _session=${_base:-$PWD}
-_session_top=$(git -C "$_session" rev-parse --show-toplevel 2>/dev/null) || _session_top=$_session
+_session_git=$(git_common_dir "$_session") || _session_git=""
 is_trusted_dir() {
   local +x root roots=${PRE_PUSH_CI_TRUSTED_ROOTS:-}
-  case "$1/" in "$_session_top/"*) return 0 ;; esac
+  if [ -n "$_session_git" ] && [ "$(git_common_dir "$1")" = "$_session_git" ]; then
+    return 0
+  fi
   while IFS= read -r root; do
     # shellcheck disable=SC2088  # a literal ~ from the setting, expanded here
     case "$root" in "~") root=$HOME ;; "~/"*) root=$HOME/${root#"~/"} ;; esac
@@ -188,18 +200,21 @@ is_trusted_dir() {
 
 FAILED=0
 _done=""
-# fd 3, not stdin: a test suite reading stdin would eat the target list.
+# fds 3 and 4, not stdin: a test suite reading stdin would eat the lists.
 while IFS= read -r _target <&3; do
   [ -n "$_target" ] || continue
-  _top=$(ci_dir_for "$_target") || continue
-  if ! is_trusted_dir "$_top"; then
-    echo "[pre-push-ci] $_top is not under the session's project or PRE_PUSH_CI_TRUSTED_ROOTS: checking the session's directory, as before."
-    _top=$(ci_dir_for "${_base:-$PWD}") || continue
+  _dirs=$(ci_dirs_for "$_target")
+  if [ -z "$_dirs" ] || ! is_trusted_dir "${_dirs##*$'\n'}"; then
+    echo "[pre-push-ci] $_target is not in the session's repository or under PRE_PUSH_CI_TRUSTED_ROOTS: checking the session's directory, as before."
+    _dirs=$(ci_dirs_for "$_session")
   fi
-  case $'\n'"$_done" in *$'\n'"$_top"$'\n'*) continue ;; esac
-  _done="$_done$_top"$'\n'
-  cd -- "$_top" 2>/dev/null || continue
-  run_local_ci
+  while IFS= read -r _top <&4; do
+    [ -n "$_top" ] || continue
+    case $'\n'"$_done" in *$'\n'"$_top"$'\n'*) continue ;; esac
+    _done="$_done$_top"$'\n'
+    cd -- "$_top" 2>/dev/null || continue
+    run_local_ci
+  done 4<<<"$_dirs"
 done 3<<<"$_targets"
 
 if [ "$FAILED" -ne 0 ]; then
