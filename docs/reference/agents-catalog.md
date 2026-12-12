@@ -170,6 +170,6 @@ Claude automatically delegates to specialized agents (isolated context, restrict
 
 ### Agent Configuration
 
-Each agent defines: `model` (haiku/sonnet/opus), `permissionMode` (plan/default), `disallowedTools`, `hooks`, `skills`.
+Each agent defines: `model` (haiku/sonnet/opus), `permissionMode` (plan/default), `disallowedTools`, `skills`.
 
 **Model distribution**: 4 haiku (mechanical operations: `doc-changelog`, `ops-cost`, `ops-health`, `ops-deps`) / 35 sonnet (default) / 5 opus (critical reasoning: `qa-security`, `qa-audit`, `qa-loop`, `dev-tdd`, `dev-debug`). Read-only comprehension agents (`work-explore`, `doc-onboard`, `doc-explain`) run on sonnet — matching Anthropic's June 2026 change bumping the built-in Explore agent off haiku for exploration quality. Semantic analysis and legal/business drafting agents were bumped off haiku in July 2026 (2026-07-11 model-fit audit).

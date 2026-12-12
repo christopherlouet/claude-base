@@ -5,13 +5,6 @@ tools: Read, Grep, Glob, Bash
 model: sonnet
 permissionMode: plan
 disallowedTools: Edit, Write, NotebookEdit
-hooks:
-  PreToolUse:
-    - matcher: "Bash"
-      hooks:
-        - type: command
-          command: "echo '[QA-PERF] Profiling en cours...'"
-          timeout: 5
 ---
 
 # Agent QA-PERF

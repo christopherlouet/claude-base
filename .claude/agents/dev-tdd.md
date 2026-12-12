@@ -6,13 +6,6 @@ model: opus
 permissionMode: default
 skills:
   - dev-tdd
-hooks:
-  PreToolUse:
-    - matcher: "Edit|Write"
-      hooks:
-        - type: command
-          command: "echo '[DEV-TDD] TDD cycle in progress...'"
-          timeout: 5
 ---
 
 # Agent DEV-TDD

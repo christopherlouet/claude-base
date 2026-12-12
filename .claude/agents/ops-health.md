@@ -5,13 +5,6 @@ tools: Read, Grep, Glob, Bash
 model: haiku
 permissionMode: plan
 disallowedTools: Edit, Write, NotebookEdit
-hooks:
-  PreToolUse:
-    - matcher: "Bash"
-      hooks:
-        - type: command
-          command: "echo '[OPS-HEALTH] Health check en cours...'"
-          timeout: 5
 ---
 
 # Agent OPS-HEALTH

@@ -8,13 +8,6 @@ disallowedTools: Edit, Write, NotebookEdit
 skills:
   - qa-security
   - qa-review
-hooks:
-  PreToolUse:
-    - matcher: "Bash"
-      hooks:
-        - type: command
-          command: "echo '[QA-AUDIT] Commande Bash: lecture seule autorisee'"
-          timeout: 5
 ---
 
 # Agent QA-AUDIT

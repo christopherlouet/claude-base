@@ -6,13 +6,6 @@ model: opus
 permissionMode: default
 skills:
   - dev-debug
-hooks:
-  PreToolUse:
-    - matcher: "Bash"
-      hooks:
-        - type: command
-          command: "echo '[DEV-DEBUG] Investigation en cours...'"
-          timeout: 5
 ---
 
 # Agent DEV-DEBUG

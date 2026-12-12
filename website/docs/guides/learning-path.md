@@ -1493,13 +1493,6 @@ permissionMode: default
 skills:
   - qa-security
   - legal-rgpd
-hooks:
-  PreToolUse:
-    - matcher: "Bash"
-      hooks:
-        - type: command
-          command: "echo '[GDPR-AUDIT] Analysis in progress...'"
-          timeout: 5000
 ---
 ```
 
@@ -1526,13 +1519,6 @@ model: opus
 permissionMode: default
 skills:
   - dev-debug
-hooks:
-  PreToolUse:
-    - matcher: "Bash"
-      hooks:
-        - type: command
-          command: "echo '[DEV-DEBUG] Investigation in progress...'"
-          timeout: 5000
 ---
 ```
 
@@ -1562,6 +1548,8 @@ skills:
 #### Hooks in the agent frontmatter
 
 The hooks declared in an agent's frontmatter apply only during the execution of this agent. This is distinct from the global hooks in `settings.json`.
+
+Declare one only when it enforces something: a script that inspects the tool input and exits 2 to block. A hook that only prints a label (`echo '[AGENT] working...'`) protects nothing, and a label such as "read-only allowed" claims a restriction nobody applies — the foundation's agents carry none. To restrict an agent, narrow `tools`/`disallowedTools` or write a hook that blocks; an approval returned by an agent's hook is ignored in auto mode (CLI 2.1.345+).
 
 #### Exercise: create a specialized audit agent
 
