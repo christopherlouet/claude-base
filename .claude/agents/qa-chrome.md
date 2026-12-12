@@ -6,13 +6,6 @@ model: sonnet
 permissionMode: default
 skills:
   - qa-design
-hooks:
-  PostToolUse:
-    - matcher: "Bash"
-      hooks:
-        - type: command
-          command: "echo '[QA-CHROME] Action navigateur executee'"
-          timeout: 5
 ---
 
 # QA-CHROME Agent

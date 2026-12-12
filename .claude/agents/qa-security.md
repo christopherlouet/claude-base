@@ -7,13 +7,6 @@ permissionMode: plan
 disallowedTools: Edit, Write, NotebookEdit
 skills:
   - qa-security
-hooks:
-  PreToolUse:
-    - matcher: "Bash"
-      hooks:
-        - type: command
-          command: "echo '[QA-SECURITY] Commandes autorisees: npm audit, grep secrets'"
-          timeout: 5
 ---
 
 # Agent QA-SECURITY
