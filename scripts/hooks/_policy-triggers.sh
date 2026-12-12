@@ -58,11 +58,9 @@ is_git_commit_command() {
 # after ; & | — a message or --grep payload merely NAMING "git push" is data.
 # Lead-ins cover wrapper words, `VAR=…` env assignments and sudo; git itself
 # may be path-prefixed (/usr/bin/git). Terminator accepts ;&| glued to push
-# (`git push;echo done`), and a subshell opened where a command starts:
-# `(git push)` went through unchecked. A `(` in prose ("… (git push …") is
-# not one. Misses fail OPEN (real CI still gates the branch).
+# (`git push;echo done`). Misses fail OPEN (real CI still gates the branch).
 is_git_push_command() {
-  grep -qE '(^|[;&|])[[:space:]]*(\([[:space:]]*)*((command|env|nohup|nice|sudo)[[:space:]]+|[A-Za-z_][A-Za-z0-9_]*=[^[:space:];&|]*[[:space:]]+)*([^[:space:];&|]*/)?git[[:space:]]+(-[^[:space:]]+[[:space:]]+([^-][^[:space:]]*[[:space:]]+)?)*push([[:space:]]|$|[;&|)])' \
+  grep -qE '(^|[;&|])[[:space:]]*((command|env|nohup|nice|sudo)[[:space:]]+|[A-Za-z_][A-Za-z0-9_]*=[^[:space:];&|]*[[:space:]]+)*([^[:space:];&|]*/)?git[[:space:]]+(-[^[:space:]]+[[:space:]]+([^-][^[:space:]]*[[:space:]]+)?)*push([[:space:]]|$|[;&|])' \
     <<<"$(strip_msg_values "$1")"
 }
 
@@ -84,12 +82,18 @@ git_push_target_dir() {
   cmd=${cmd//&&/$'\n\001'}; cmd=${cmd//;/$'\n'}
   n=0
   while IFS= read -r seg; do segs[n]=$seg; n=$((n + 1)); done <<<"$cmd"
+  # Each push step forks a few greps; past a few hundred steps, keep the old
+  # behaviour rather than spend the gate's time before its budget starts.
+  [ "$n" -le 200 ] || return 1
   k=0
   while [ "$k" -lt "$n" ]; do
     seg=${segs[k]}; k=$((k + 1))
     cond=0
     case "$seg" in $'\001'*) seg=${seg#$'\001'}; cond=1 ;; esac
-    if is_git_push_command "$seg"; then
+    if case "$seg" in *push*) is_git_push_command "$seg" ;; *) false ;; esac; then
+      # A second push in the same step (`git push a || git -C b push`,
+      # `… & …`, `… | …`) is not read: keep the old behaviour.
+      case "${seg#*push}" in *push*) return 1 ;; esac
       # Before this push: a dir change it did not follow, or one hidden in a
       # form it does not read?
       [ "$lost" = 0 ] || return 1
@@ -153,6 +157,7 @@ git_push_target_dir() {
 # _ppt_mentions_dir_change <text>: 0 if <text> names something that can move
 # the directory or the repository a push uses.
 _ppt_mentions_dir_change() {
+  case "$1" in *cd*|*pushd*|*popd*|*GIT_*|*--git-dir*|*--work-tree*) ;; *) return 1 ;; esac
   grep -qE '(^|[^A-Za-z0-9_-])(cd|pushd|popd)([^A-Za-z0-9_-]|$)|GIT_DIR|GIT_WORK_TREE|--git-dir|--work-tree' <<<"$1"
 }
 

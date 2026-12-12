@@ -166,7 +166,9 @@ while IFS= read -r _target <&3; do
      && [ ! -f "$_target/requirements.txt" ] && [ ! -f "$_target/go.mod" ]; then
     _top=$(git -C "$_target" rev-parse --show-toplevel 2>/dev/null) || _top=$_target
   fi
-  # One run per repository: two pushes may climb to the same top level.
+  # One run per repository: two pushes may climb to the same top level, one
+  # through a symlink (rev-parse prints the physical path).
+  _top=$(cd -P -- "$_top" 2>/dev/null && pwd -P) || continue
   case $'\n'"$_done" in *$'\n'"$_top"$'\n'*) continue ;; esac
   _done="$_done$_top"$'\n'
   cd -- "$_top" 2>/dev/null || continue

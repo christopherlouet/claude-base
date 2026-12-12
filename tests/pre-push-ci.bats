@@ -315,11 +315,13 @@ run_from() {
 
 # Forms the resolver does not follow keep main's behaviour (the session dir)
 # and say so; the session dir is red here, so main's gate blocks them.
-@test "pre-push-ci: a subshell cd is not followed: session dir, as before" {
-    mk_red_project; mk_green_project
-    run_from "$TEST_DIR/proj" "(cd $TEST_DIR/green && git push)"
-    [ "$status" -eq 2 ]
-    [[ "$output" == *"cannot tell which repository"* ]]
+# A push inside a subshell, `(… git push)`, is not a trigger, as on main: a
+# `(` before git also matched prose lines ("(git push from a subdir)").
+@test "pre-push-ci: a push closed by a subshell paren is not a trigger, as on main" {
+    mk_red_project
+    run_from "$TEST_DIR/proj" "(cd $TEST_DIR/proj && git push)"
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"Pre-push CI check"* ]]
 }
 
 @test "pre-push-ci: the payload's cwd is the base, not the hook's own dir" {
@@ -416,10 +418,12 @@ run_from() {
     [ "$status" -eq 2 ]
 }
 
-@test "pre-push-ci: a push alone in a subshell still triggers" {
+@test "pre-push-ci: a prose line starting with '(git push' does not trigger" {
     mk_red_project
-    run_in "$TEST_DIR/proj" "(git push origin main)"
-    [ "$status" -eq 2 ]
+    run_in "$TEST_DIR/proj" "$(printf 'gh pr create --title t --body "x\n(git push origin) now checked"')"
+    [ "$status" -eq 0 ]
+    run_in "$TEST_DIR/proj" "$(printf 'git commit -F - <<EOF\nsubject\n\n(git push from a subdir now gated)\nEOF')"
+    [ "$status" -eq 0 ]
 }
 
 # Self-application: on the real foundation, `cd <repo> && git push` from an
@@ -555,4 +559,33 @@ run_from() {
     [[ "$output" != *"cannot tell"* ]]
     [ "$status" -eq 0 ]
     [ "$(grep -c GREEN-SUITE-RAN <<<"$output")" -eq 1 ]
+}
+
+# Fourth fresh review.
+@test "pre-push-ci: a second push in the same step keeps the old behaviour" {
+    mk_red_project; mk_green_project
+    run_from "$TEST_DIR/proj" "git -C $TEST_DIR/green push & git -C $TEST_DIR/proj push"
+    [ "$status" -eq 2 ]
+    run_from "$TEST_DIR/proj" "git -C $TEST_DIR/green push || git -C $TEST_DIR/proj push"
+    [ "$status" -eq 2 ]
+}
+
+@test "pre-push-ci: a repository reached through a symlink runs once" {
+    mk_green_project
+    git -C "$TEST_DIR/green" init -q
+    mkdir -p "$TEST_DIR/green/scripts"
+    ln -s "$TEST_DIR/green" "$TEST_DIR/glink"
+    run_from "$TEST_DIR/glink/scripts" "git push origin a; cd ..; git push origin b"
+    [ "$status" -eq 0 ]
+    [ "$(grep -c GREEN-SUITE-RAN <<<"$output")" -eq 1 ]
+}
+
+@test "pre-push-ci: a long command resolves fast" {
+    mk_green_project
+    local cmd i
+    cmd=$(for i in $(seq 1 3000); do printf 'echo %s\n' "$i"; done; printf 'git push')
+    SECONDS=0
+    run_from "$TEST_DIR/green" "$cmd"
+    [ "$status" -eq 0 ]
+    [ "$SECONDS" -lt 10 ]
 }
