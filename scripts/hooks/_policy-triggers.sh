@@ -85,18 +85,27 @@ _ppt_is_base() {
 # new way at every review, so this only answers "may it leave". A false "yes"
 # only skips a local check the real CI still makes; a miss keeps the old
 # behaviour (<dir> is checked).
-_PPT_HEREDOC='(^|[^<])<<-?[[:space:]]*['\''"]?([A-Za-z_][A-Za-z0-9_]*)'
+# A heredoc operator and its delimiter word (`<<EOF`, `<<-'END-X'`, `<<\EOF`);
+# not `<<<`, nor an arithmetic shift (`1<<2`).
+_PPT_HEREDOC='(^|[^<])<<(-?)[[:space:]]*([^[:space:];&|<>()0-9][^[:space:];&|<>()]*)'
 git_push_moves_dir() {
-  local +x line delim="" body="" cmd w base want="" skip=0 pos=1 moved=0 ingit=0 gitmove=0
+  local +x line delim="" dash="" body="" cmd w base want="" skip=0 pos=1 moved=0 ingit=0 gitmove=0
   local +x -a words
   base=$(cd -P -- "$2" 2>/dev/null && pwd -P) || return 0
   while IFS= read -r line; do
     if [ -n "$delim" ]; then
-      [ "${line#"${line%%[!$'\t']*}"}" = "$delim" ] && delim=""
+      # Only `<<-` strips the leading tabs of the closing line.
+      [ -n "$dash" ] && line=${line#"${line%%[!$'\t']*}"}
+      [ "$line" = "$delim" ] && delim=""
       continue
     fi
     body+="$line"$'\n'
-    [[ "$line" =~ $_PPT_HEREDOC ]] && delim=${BASH_REMATCH[2]}
+    # On the message-stripped line: `-m 'a <<EOF example'` opens nothing.
+    case "$line" in *'<<'*) ;; *) continue ;; esac
+    if [[ "$(strip_msg_values "$line")" =~ $_PPT_HEREDOC ]]; then
+      dash=${BASH_REMATCH[2]}; delim=${BASH_REMATCH[3]}
+      delim=${delim//[\'\"\\]/}
+    fi
   done <<<"$1"
   cmd=$(strip_msg_values "$body")
   case "$cmd" in *GIT_DIR=*|*GIT_WORK_TREE=*) return 0 ;; esac

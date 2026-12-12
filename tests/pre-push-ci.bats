@@ -358,3 +358,22 @@ run_from() {
     run bash -c "source '$repo/scripts/hooks/_policy-triggers.sh' && git_push_moves_dir 'cd $repo/website && git push' '$repo'"
     [ "$status" -eq 0 ]
 }
+
+# Ninth fresh review: heredoc forms the skipper misread.
+@test "pre-push-ci: heredoc delimiters are read as the shell reads them" {
+    mk_red_project; mk_green_project
+    # Body lines are not commands: the push stays gated.
+    run_from "$TEST_DIR/proj" "$(printf 'cat <<\\EOF >f\ncd /tmp\nEOF\ngit push')"
+    [ "$status" -eq 2 ] || { echo "<<\\EOF"; false; }
+    run_from "$TEST_DIR/proj" "$(printf 'cat <<EOF >f\n\tEOF\ncd /tmp\nEOF\ngit push')"
+    [ "$status" -eq 2 ] || { echo "tab without <<-"; false; }
+    # The body ends where the shell ends it: a cd after it counts.
+    run_from "$TEST_DIR/proj" "$(printf "cat <<'END-OF-TEXT' >f\nx\nEND-OF-TEXT\ncd %s\ngit push" "$TEST_DIR/green")"
+    [ "$status" -eq 0 ] || { echo "dashed delimiter"; false; }
+    [[ "$output" == *"not run here"* ]]
+    run_from "$TEST_DIR/proj" "$(printf "git commit -m 'see a <<EOF example'\ncd %s\ngit push" "$TEST_DIR/green")"
+    [ "$status" -eq 0 ] || { echo "<<EOF in a message"; false; }
+    [[ "$output" == *"not run here"* ]]
+    run_from "$TEST_DIR/proj" "$(printf 'echo $((1<<2))\ncd %s\ngit push' "$TEST_DIR/green")"
+    [ "$status" -eq 0 ] || { echo "arithmetic shift"; false; }
+}
