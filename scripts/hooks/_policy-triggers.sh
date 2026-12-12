@@ -82,9 +82,6 @@ git_push_target_dir() {
   cmd=${cmd//&&/$'\n\001'}; cmd=${cmd//;/$'\n'}
   n=0
   while IFS= read -r seg; do segs[n]=$seg; n=$((n + 1)); done <<<"$cmd"
-  # Each push step forks a few greps; past a few hundred steps, keep the old
-  # behaviour rather than spend the gate's time before its budget starts.
-  [ "$n" -le 200 ] || return 1
   k=0
   while [ "$k" -lt "$n" ]; do
     seg=${segs[k]}; k=$((k + 1))
