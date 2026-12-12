@@ -551,7 +551,8 @@ run_from() {
     mk_green_project
     git -C "$TEST_DIR/green" init -q
     mkdir -p "$TEST_DIR/green/scripts"
-    run_from "$TEST_DIR/green" "cd scripts && git push origin a && cd .. && git push origin b"
+    run_from "$TEST_DIR/green" "cd scripts; git push origin a; cd ..; git push origin b"
+    [[ "$output" != *"cannot tell"* ]]
     [ "$status" -eq 0 ]
     [ "$(grep -c GREEN-SUITE-RAN <<<"$output")" -eq 1 ]
 }
