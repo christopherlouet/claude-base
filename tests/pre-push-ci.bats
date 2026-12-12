@@ -349,3 +349,9 @@ run_from() {
     [ "${lines[0]}" = "$repo" ]
     [ "${lines[1]}" = "$repo" ]
 }
+
+@test "pre-push-ci: a cd closed in its own subshell does not move the push" {
+    mk_red_project; mk_empty_project
+    run_from "$TEST_DIR/proj" "(cd $TEST_DIR/empty) && git push"
+    [ "$status" -eq 2 ]
+}
