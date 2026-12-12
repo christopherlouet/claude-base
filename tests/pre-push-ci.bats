@@ -288,7 +288,9 @@ run_from() {
              "popd; git push" "GIT_DIR=$TEST_DIR/green/.git git push" \
              "git --git-dir=$TEST_DIR/green/.git push" "git --work-tree $TEST_DIR/green push" \
              "(cd $TEST_DIR/green; git push origin main)" "cd sub && git push" \
-             "cd '$TEST_DIR/green' && git push" "cd ../proj && git push"; do
+             "cd '$TEST_DIR/green' && git push" "cd ../proj && git push" \
+             "git --version; cd $TEST_DIR/green; git push" \
+             "GIT_TRACE=1 git -C $TEST_DIR/green push"; do
         run_from "$TEST_DIR/proj" "$c"
         [ "$status" -eq 0 ] || { echo "ran a suite for: $c"; false; }
         [[ "$output" == *"not run here"* ]] || { echo "no notice for: $c"; false; }
@@ -312,6 +314,40 @@ run_from() {
     mk_red_project
     run_from "$TEST_DIR/proj" "git commit -m 'docs: cd elsewhere first' && git push"
     [ "$status" -eq 2 ]
+}
+
+# Eighth fresh review: words that do not move the push must not skip it.
+@test "pre-push-ci: a cd or -C that does not move the push still gates it" {
+    mk_red_project
+    local c
+    for c in "git commit --amend -C HEAD && git push" "git push && cd .." \
+             "git push origin main && make -C build" "grep -C 3 foo f && git push" \
+             "git rev-parse --git-dir && git push" "echo cd x && git push" \
+             "gh pr create --body 'run cd x' && git push" \
+             "cd \"\$PWD\" && git push" "cd ./ && git push" "git -C ./ push" \
+             "cd $TEST_DIR/proj/ && git push" "cd /tmp && cd $TEST_DIR/proj && git push" \
+             "git -C /tmp status && git push" "git -C /tmp tag push && git push"; do
+        run_from "$TEST_DIR/proj" "$c"
+        [ "$status" -eq 2 ] || { echo "not gated: $c"; false; }
+    done
+}
+
+@test "pre-push-ci: a cd inside a heredoc body does not skip the gate" {
+    mk_red_project
+    run_from "$TEST_DIR/proj" "$(printf "git commit -F - <<'EOF'\ncd elsewhere\nEOF\ngit push")"
+    [ "$status" -eq 2 ]
+    run_from "$TEST_DIR/proj" "$(printf 'cat <<-X >f\n\tcd elsewhere\n\tX\ngit push')"
+    [ "$status" -eq 2 ]
+}
+
+@test "pre-push-ci: a cd on a line after a heredoc still counts" {
+    mk_red_project; mk_green_project
+    run_from "$TEST_DIR/proj" "$(printf "cat <<'EOF' >f\nx\nEOF\ncd $TEST_DIR/green\ngit push")"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"not run here"* ]]
+    run_from "$TEST_DIR/proj" "$(printf 'cat <<-X >f\n\tx\n\tX\ncd %s\ngit push' "$TEST_DIR/green")"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"not run here"* ]]
 }
 
 @test "pre-push-ci: the real foundation repo, pushed by cd to itself, is gated" {
