@@ -157,7 +157,14 @@ FAILED=0
 # fd 3, not stdin: a test suite reading stdin would eat the target list.
 while IFS= read -r _target <&3; do
   [ -n "$_target" ] || continue
-  _top=$(git -C "$_target" rev-parse --show-toplevel 2>/dev/null) || _top=$_target
+  # Run where the push runs, as before; climb to the repository's top level
+  # only when that directory holds no stack file (`cd scripts && git push`).
+  # A monorepo's app/ keeps its own package.json.
+  _top=$_target
+  if [ ! -f "$_target/package.json" ] && [ ! -f "$_target/pyproject.toml" ] \
+     && [ ! -f "$_target/requirements.txt" ] && [ ! -f "$_target/go.mod" ]; then
+    _top=$(git -C "$_target" rev-parse --show-toplevel 2>/dev/null) || _top=$_target
+  fi
   cd -- "$_top" 2>/dev/null || continue
   run_local_ci
 done 3<<<"$_targets"

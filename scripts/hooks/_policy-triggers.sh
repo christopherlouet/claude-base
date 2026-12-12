@@ -66,85 +66,95 @@ is_git_push_command() {
 }
 
 # Prints, one per line, the directories the `git … push` commands of <cmd> run
-# in, starting from <base>: each `cd`/`pushd DIR` before a push applies, a
-# `git -C DIR` applies to its own git only, and a `( … )` subshell's cd ends
-# with it. A cd in a pipeline or sent to the background changes nothing. Returns 1
-# when it cannot tell: a variable or substitution, a quoted path with a space,
-# `cd -`, `popd`, a missing dir, a heredoc, a quoted parenthesis, a cd it did
-# not parse (`xargs cd`), GIT_DIR/GIT_WORK_TREE or --git-dir/--work-tree, no
-# push found. The caller then keeps its old behaviour (the session's dir):
-# checking the session's dir blocked a green push on another repo's red suite
-# and let a red one through, but guessing could only be worse.
+# in, starting from <base>. It follows only the plain forms: `cd DIR`/`pushd
+# DIR` as a whole `&&`/`;` step before the push, and `git -C DIR … push`.
+# Anything else that may change the directory before a push — a quote, a
+# subshell, a brace group, a pipe, a background job, a heredoc, a substitution,
+# if/case/loops, `popd`, a `cd` it does not parse, GIT_DIR/GIT_WORK_TREE,
+# --git-dir/--work-tree, a missing dir — returns 1, and the caller keeps its
+# old behaviour (the session's dir). A shell parser here was wrong in a new
+# way at every review; the plain forms are what agents actually write.
 git_push_target_dir() {
-  local +x cmd="$1" dir="$2" gdir seg t i n arg depth=0 prev pipe=0 found="" f
-  local +x -a toks stack
-  cmd=$(strip_msg_values "$cmd")
-  case "$cmd" in *"<<"*) return 1 ;; esac
-  if grep -qE "'[^']*[()][^']*'|\"[^\"]*[()][^\"]*\"" <<<"$cmd"; then return 1; fi
-  cmd=${cmd//>&/>}; cmd=${cmd//<&/<}; cmd=${cmd//&>/>}
-  cmd=${cmd//&&/$'\n'}; cmd=${cmd//||/$'\n'}; cmd=${cmd//;/$'\n'}
-  cmd=${cmd//|/$'\n|\n'}; cmd=${cmd//&/$'\n&\n'}
-  cmd=${cmd//(/$'\n(\n'}; cmd=${cmd//)/$'\n)\n'}
-  prev=$dir
-  while IFS= read -r seg; do
-    read -r -a toks <<<"$seg" || true
-    n=${#toks[@]}
-    [ "$n" -gt 0 ] || continue
-    case "${toks[0]}" in
-      "(") stack[depth]=$dir; depth=$((depth + 1)); continue ;;
-      ")") if [ "$depth" -gt 0 ]; then depth=$((depth - 1)); dir=${stack[depth]}; fi; continue ;;
-      "|") dir=$prev; pipe=1; continue ;;
-      "&") dir=$prev; continue ;;
-    esac
-    prev=$dir
-    gdir=$dir
-    i=0
-    while [ "$i" -lt "$n" ]; do
-      case "${toks[i]}" in
-        env|command|builtin|exec|nohup|nice|sudo|time|"!"|"{"|"}"|if|then|elif|else|do|while|until) i=$((i + 1)) ;;
-        GIT_DIR=*|GIT_WORK_TREE=*) gdir=""; i=$((i + 1)) ;;
-        [A-Za-z_]*=*) i=$((i + 1)) ;;
-        *) break ;;
-      esac
-    done
-    [ "$i" -lt "$n" ] || { pipe=0; continue; }
-    t=${toks[i]}
-    if [ "$t" = cd ] || [ "$t" = pushd ]; then
-      arg=${toks[i + 1]:-}
-      [ "$arg" = "--" ] && arg=${toks[i + 2]:-}
-      if [ "$pipe" = 1 ]; then :
-      elif [ -z "$arg" ] && [ "$t" = cd ]; then dir=$HOME
-      else dir=$(_ppt_resolve_dir "$dir" "$arg") || dir=""
-      fi
-    elif [ "$t" = popd ]; then
-      [ "$pipe" = 1 ] || dir=""
-    elif [ "${t##*/}" = git ]; then
-      i=$((i + 1))
-      while [ "$i" -lt "$n" ]; do
+  local +x cmd dir="$2" seg t i n arg prefix="" found="" k lost=0
+  local +x -a toks segs
+  cmd=$(strip_msg_values "$1")
+  cmd=${cmd//&&/$'\n'}; cmd=${cmd//;/$'\n'}
+  n=0
+  while IFS= read -r seg; do segs[n]=$seg; n=$((n + 1)); done <<<"$cmd"
+  k=0
+  while [ "$k" -lt "$n" ]; do
+    seg=${segs[k]}; k=$((k + 1))
+    if is_git_push_command "$seg"; then
+      # Before this push: a dir change it did not follow, or one hidden in a
+      # form it does not read?
+      [ "$lost" = 0 ] || return 1
+      if _ppt_mentions_dir_change "$prefix" && _ppt_is_complex "$prefix"; then return 1; fi
+      read -r -a toks <<<"$seg" || true
+      i=0
+      while [ "$i" -lt "${#toks[@]}" ]; do
         case "${toks[i]}" in
-          push)
-            [ -n "$gdir" ] || return 1
-            case $'\n'"$found" in *$'\n'"$gdir"$'\n'*) ;; *) found="$found$gdir"$'\n' ;; esac
-            break ;;
-          -C) gdir=$(_ppt_resolve_dir "$gdir" "${toks[i + 1]:-}") || gdir=""; i=$((i + 2)) ;;
-          -c|--namespace|--super-prefix|--config-env) i=$((i + 2)) ;;
-          --git-dir|--work-tree) gdir=""; i=$((i + 2)) ;;
-          --git-dir=*|--work-tree=*) gdir=""; i=$((i + 1)) ;;
-          -*) i=$((i + 1)) ;;
+          GIT_DIR=*|GIT_WORK_TREE=*) return 1 ;;
+          env|command|nohup|nice|sudo|time|[A-Za-z_]*=*) i=$((i + 1)) ;;
           *) break ;;
         esac
       done
+      t=${toks[i]:-}
+      if [ "${t##*/}" != git ]; then
+        # A push it cannot read (`cd x & git push`, `(git push)`): only safe
+        # when nothing in the command could have moved it.
+        _ppt_mentions_dir_change "$prefix$seg" && return 1
+        arg=$dir
+      else
+        arg=$dir; i=$((i + 1))
+        while [ "$i" -lt "${#toks[@]}" ]; do
+          case "${toks[i]}" in
+            push) break ;;
+            -C) arg=$(_ppt_resolve_dir "$arg" "${toks[i + 1]:-}") || return 1; i=$((i + 2)) ;;
+            -c|--namespace|--super-prefix|--config-env) i=$((i + 2)) ;;
+            --git-dir|--git-dir=*|--work-tree|--work-tree=*) return 1 ;;
+            -*) i=$((i + 1)) ;;
+            *) return 1 ;;
+          esac
+        done
+      fi
+      case $'\n'"$found" in *$'\n'"$arg"$'\n'*) ;; *) found="$found$arg"$'\n' ;; esac
     else
-      for f in "${toks[@]}"; do
-        case "$f" in
-          cd|pushd|popd|GIT_DIR=*|GIT_WORK_TREE=*) [ "$pipe" = 1 ] || dir="" ;;
-        esac
-      done
+      read -r -a toks <<<"$seg" || true
+      # A whole step `cd DIR` (DIR may be quoted): one word after cd, or two
+      # after `cd --`, nothing else in the step.
+      arg=""; [ "${toks[1]:-}" = "--" ] && arg=1
+      if { [ "${toks[0]:-}" = cd ] || [ "${toks[0]:-}" = pushd ]; } \
+         && [ "${#toks[@]}" -le $((arg ? 3 : 2)) ]; then
+        arg=${toks[1]:-}
+        [ "$arg" = "--" ] && arg=${toks[2]:-}
+        if [ -z "$arg" ] && [ "${toks[0]}" = cd ]; then dir=$HOME
+        else dir=$(_ppt_resolve_dir "$dir" "$arg") || return 1
+        fi
+        # Followed: its own quoting is not a hidden form, but a cd split out
+        # of a quoted script (`bash -c '…; cd x; …'`) must still be seen.
+        prefix="${prefix}cd X"$'\n'
+        continue
+      elif _ppt_mentions_dir_change "$seg"; then
+        lost=1   # popd, `xargs cd`, `builtin cd`, GIT_DIR=… exported
+      fi
     fi
-    pipe=0
-  done <<<"$cmd"
+    prefix="$prefix$seg"$'\n'
+  done
   [ -n "$found" ] || return 1
   printf '%s' "$found"
+}
+
+# _ppt_mentions_dir_change <text>: 0 if <text> names something that can move
+# the directory or the repository a push uses.
+_ppt_mentions_dir_change() {
+  grep -qE '(^|[^A-Za-z0-9_-])(cd|pushd|popd)([^A-Za-z0-9_-]|$)|GIT_DIR|GIT_WORK_TREE|--git-dir|--work-tree' <<<"$1"
+}
+
+# _ppt_is_complex <text>: 0 if <text> holds a shell form the resolver does not
+# follow (quotes, subshells, groups, pipes, background, redirections,
+# substitutions, heredocs, control flow).
+_ppt_is_complex() {
+  grep -qE "[|&(){}<>\`\$'\"\\\\]|(^|[[:space:]])(if|then|else|elif|fi|case|esac|for|while|until|do|done|select|function|exec|eval|source|builtin|\.)([[:space:]]|$)" <<<"$1"
 }
 
 # _ppt_resolve_dir <base> <arg>: absolute physical path of <arg> from <base>,
@@ -152,11 +162,14 @@ git_push_target_dir() {
 # <base> (already unknown) stays unknown unless <arg> is absolute.
 _ppt_resolve_dir() {
   local +x base="$1" arg="$2" p
+  local +x quoted=0
   case "$arg" in
-    \'*\') arg=${arg#\'}; arg=${arg%\'} ;;
-    \"*\") arg=${arg#\"}; arg=${arg%\"}
+    \'*\') arg=${arg#\'}; arg=${arg%\'}; quoted=1 ;;
+    \"*\") arg=${arg#\"}; arg=${arg%\"}; quoted=1
            case "$arg" in *[\$\`\\\"]*) return 1 ;; esac ;;
   esac
+  # A quoted ~ is a literal directory name for the shell, never $HOME.
+  [ "$quoted" = 1 ] && case "$arg" in \~*) arg="./$arg" ;; esac
   case "$arg" in
     ""|-|*[\'\"\$\`\\*?\[]*) return 1 ;;
     \~) p=$HOME ;;

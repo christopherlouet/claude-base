@@ -313,10 +313,13 @@ run_from() {
     [ "$status" -eq 2 ]
 }
 
-@test "pre-push-ci: a subshell cd still targets the pushed repo" {
-    mk_red_project; mk_empty_project
-    run_from "$TEST_DIR/empty" "(cd $TEST_DIR/proj && git push)"
+# Forms the resolver does not follow keep main's behaviour (the session dir)
+# and say so; the session dir is red here, so main's gate blocks them.
+@test "pre-push-ci: a subshell cd is not followed: session dir, as before" {
+    mk_red_project; mk_green_project
+    run_from "$TEST_DIR/proj" "(cd $TEST_DIR/green && git push)"
     [ "$status" -eq 2 ]
+    [[ "$output" == *"cannot tell which repository"* ]]
 }
 
 @test "pre-push-ci: the payload's cwd is the base, not the hook's own dir" {
@@ -341,12 +344,14 @@ run_from() {
     [[ "$output" == *"cannot tell which repository"* ]]
 }
 
-@test "pre-push-ci: a brace group or builtin cd still moves the target" {
+@test "pre-push-ci: a brace group or builtin cd is not followed: session dir" {
     mk_red_project; mk_green_project
-    run_from "$TEST_DIR/green" "{ cd $TEST_DIR/proj && git push; }"
+    run_from "$TEST_DIR/proj" "{ cd $TEST_DIR/green && git push; }"
     [ "$status" -eq 2 ]
-    run_from "$TEST_DIR/green" "builtin cd $TEST_DIR/proj && git push"
+    [[ "$output" == *"cannot tell which repository"* ]]
+    run_from "$TEST_DIR/proj" "builtin cd $TEST_DIR/green && git push"
     [ "$status" -eq 2 ]
+    [[ "$output" == *"cannot tell which repository"* ]]
 }
 
 @test "pre-push-ci: popd is not guessed: the push stays gated" {
@@ -442,8 +447,61 @@ run_from() {
     [ "$status" -eq 2 ]
 }
 
-@test "pre-push-ci: a cd after a background job still moves the push" {
+@test "pre-push-ci: a background job before the push is not followed: session dir" {
     mk_red_project; mk_green_project
-    run_from "$TEST_DIR/green" "true & cd $TEST_DIR/proj && git push"
+    run_from "$TEST_DIR/proj" "true & cd $TEST_DIR/green && git push"
     [ "$status" -eq 2 ]
+    [[ "$output" == *"cannot tell which repository"* ]]
+}
+
+# Second fresh review: each a cd or repository switch the first resolver
+# followed wrongly; all now fall back to the session dir (red), as on main.
+@test "pre-push-ci: a monorepo app dir keeps its own suite" {
+    mkdir -p "$TEST_DIR/mono/app"
+    git -C "$TEST_DIR/mono" init -q
+    printf '{"name":"app","scripts":{"test":"exit 1"}}' > "$TEST_DIR/mono/app/package.json"
+    run_from "$TEST_DIR/mono/app" "git push"
+    [ "$status" -eq 2 ]
+}
+
+@test "pre-push-ci: a cd in a backgrounded list does not move the push" {
+    mk_red_project; mk_green_project
+    run_from "$TEST_DIR/proj" "cd $TEST_DIR/green && make & git push"
+    [ "$status" -eq 2 ]
+}
+
+@test "pre-push-ci: a cd inside a quoted script does not move the push" {
+    mk_red_project; mk_green_project
+    run_from "$TEST_DIR/proj" "bash -c 'npm ci; cd $TEST_DIR/green; ls' && git push"
+    [ "$status" -eq 2 ]
+}
+
+@test "pre-push-ci: -C after GIT_DIR or --git-dir does not make the repo known" {
+    mk_red_project; mk_green_project
+    run_from "$TEST_DIR/proj" "GIT_DIR=$TEST_DIR/proj/.git git -C $TEST_DIR/green push"
+    [ "$status" -eq 2 ]
+    run_from "$TEST_DIR/proj" "git --git-dir=$TEST_DIR/proj/.git -C $TEST_DIR/green push"
+    [ "$status" -eq 2 ]
+}
+
+@test "pre-push-ci: a cd in a piped brace group does not move the push" {
+    mk_red_project; mk_green_project
+    run_from "$TEST_DIR/proj" "{ cd $TEST_DIR/green; } | cat; git push"
+    [ "$status" -eq 2 ]
+}
+
+@test "pre-push-ci: a cd in a branch that may not run does not move the push" {
+    mk_red_project; mk_green_project
+    run_from "$TEST_DIR/proj" "if false; then cd $TEST_DIR/green; fi; git push"
+    [ "$status" -eq 2 ]
+    run_from "$TEST_DIR/proj" "case x in a) cd $TEST_DIR/green;; esac; git push"
+    [ "$status" -eq 2 ]
+}
+
+@test "pre-push-ci: a quoted tilde is a literal directory, not HOME" {
+    mk_red_project
+    mkdir -p "$TEST_DIR/proj/~"
+    run_from "$TEST_DIR/proj" "cd '~' && git push"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Pre-push CI check: $TEST_DIR/proj/~"* ]] || [[ "$output" == *"/proj/~ ==="* ]]
 }
