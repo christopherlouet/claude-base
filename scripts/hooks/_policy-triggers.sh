@@ -127,9 +127,7 @@ git_push_target_dir() {
          && [ "${#toks[@]}" -le $((arg ? 3 : 2)) ]; then
         arg=${toks[1]:-}
         [ "$arg" = "--" ] && arg=${toks[2]:-}
-        if [ -z "$arg" ] && [ "${toks[0]}" = cd ]; then dir=$HOME
-        else dir=$(_ppt_resolve_dir "$dir" "$arg") || return 1
-        fi
+        dir=$(_ppt_resolve_dir "$dir" "$arg") || return 1
         # Followed: its own quoting is not a hidden form, but a cd split out
         # of a quoted script (`bash -c '…; cd x; …'`) must still be seen.
         prefix="${prefix}cd X"$'\n'
