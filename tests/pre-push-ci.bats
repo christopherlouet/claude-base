@@ -16,9 +16,6 @@ HOOK="$BATS_TEST_DIRNAME/../scripts/hooks/pre-push-ci.sh"
 setup() {
     skip_if_no_jq
     setup_test_dir
-    # The fixtures sit side by side in TEST_DIR: trust it, so a push to a
-    # sibling repo is followed. The trust tests below narrow or unset it.
-    export PRE_PUSH_CI_TRUSTED_ROOTS="$TEST_DIR"
 }
 teardown() { teardown_test_dir; }
 
@@ -246,14 +243,17 @@ run_stderr_in() {
     [[ "$output" == *"FAILED: Tests"* ]]
 }
 
-# --- The gate checks the repository being pushed ----------------------------
-# The gate used to run the local CI of the hook's own working directory (the
-# session's), whatever `cd X && git push` or `git -C X push` targeted: a push
-# from another repo was blocked by a red suite it did not touch, and a red
-# repo pushed that way went through because the session's dir was green.
+# --- A push that may leave from another directory ---------------------------
+# The hook runs in the session's directory, before the user approves the
+# command. `cd OTHER && git push` was blocked by the SESSION's red suite while
+# OTHER was green (seen on a real fleet sync). Guessing OTHER from the text
+# failed review after review, and running OTHER's suite would run code the
+# command chose, before approval. So: a push that may leave from elsewhere is
+# not checked here (its repository's own hooks and CI check it); a push from
+# the session's directory is checked as before. A relative name other than
+# `.` counts as leaving: the shell's cd may take it from CDPATH.
 
-# A Node project whose suite passes: "passes" then means checked AND green,
-# not "checked nothing" (an empty dir passes whatever the gate does).
+# A Node project whose suite passes: "passes" then means checked AND green.
 mk_green_project() {
     mkdir -p "$TEST_DIR/green"
     cat > "$TEST_DIR/green/package.json" <<'JSON'
@@ -262,463 +262,63 @@ mk_green_project() {
 JSON
 }
 
-# run_from <dir> <command-string> [json-cwd] — the hook runs in <dir>; the
-# payload carries `.cwd` when given, as Claude Code's hook input does.
+# run_from <dir> <command-string> — the hook runs in <dir>, and the payload
+# carries `.cwd` = <dir>, as Claude Code's hook input does.
 run_from() {
-    local dir="$1" cmd="$2" cwd="${3:-}" json
-    if [ -n "$cwd" ]; then
-        json=$(jq -n --arg c "$cmd" --arg d "$cwd" '{tool_name:"Bash", cwd:$d, tool_input:{command:$c}}')
-    else
-        json=$(jq -n --arg c "$cmd" '{tool_name:"Bash", tool_input:{command:$c}}')
-    fi
+    local dir="$1" cmd="$2" json
+    json=$(jq -n --arg c "$cmd" --arg d "$dir" '{tool_name:"Bash", cwd:$d, tool_input:{command:$c}}')
     printf '%s' "$json" > "$TEST_DIR/input.json"
     run bash -c "cd '$dir' && bash '$HOOK' < '$TEST_DIR/input.json' 2>&1"
 }
 
-@test "pre-push-ci: cd into a red repo then push blocks, from a green dir" {
-    mk_red_project; mk_empty_project
-    run_from "$TEST_DIR/empty" "cd '$TEST_DIR/proj' && git push"
-    [ "$status" -eq 2 ]
-}
-
-@test "pre-push-ci: cd into a green repo then push passes, from a red dir" {
+@test "pre-push-ci: cd into another repo then push is not blocked by the session's suite" {
     mk_red_project; mk_green_project
     run_from "$TEST_DIR/proj" "cd $TEST_DIR/green && git push origin main"
     [ "$status" -eq 0 ]
-    [[ "$output" == *"GREEN-SUITE-RAN"* ]]
-    [[ "$output" != *"cannot tell"* ]]
+    [[ "$output" == *"not run here"* ]]
+    [[ "$output" != *"GREEN-SUITE-RAN"* ]]
+    [[ "$output" != *"BLOCKED"* ]]
 }
 
-@test "pre-push-ci: git -C a red repo blocks, from a green dir" {
-    mk_red_project; mk_empty_project
-    run_from "$TEST_DIR/empty" "git -C $TEST_DIR/proj push"
-    [ "$status" -eq 2 ]
-}
-
-@test "pre-push-ci: git -C a green repo passes, from a red dir" {
+@test "pre-push-ci: no form that leaves the session's directory runs a suite" {
     mk_red_project; mk_green_project
-    run_from "$TEST_DIR/proj" "git -C \"$TEST_DIR/green\" push origin main"
-    [ "$status" -eq 0 ]
-    [[ "$output" == *"GREEN-SUITE-RAN"* ]]
-    [[ "$output" != *"cannot tell"* ]]
+    local c
+    for c in "git -C $TEST_DIR/green push" "pushd $TEST_DIR/green && git push" \
+             "cd $TEST_DIR/green&&git push" "cd && git push" "cd - ; git push" \
+             "popd; git push" "GIT_DIR=$TEST_DIR/green/.git git push" \
+             "git --git-dir=$TEST_DIR/green/.git push" "git --work-tree $TEST_DIR/green push" \
+             "(cd $TEST_DIR/green; git push origin main)" "cd sub && git push" \
+             "cd '$TEST_DIR/green' && git push" "cd ../proj && git push"; do
+        run_from "$TEST_DIR/proj" "$c"
+        [ "$status" -eq 0 ] || { echo "ran a suite for: $c"; false; }
+        [[ "$output" == *"not run here"* ]] || { echo "no notice for: $c"; false; }
+    done
 }
 
-@test "pre-push-ci: a relative cd resolves against the session dir" {
+@test "pre-push-ci: a cd to the session's own directory still gates the push" {
     mk_red_project
-    run_from "$TEST_DIR" "cd proj; git push"
-    [ "$status" -eq 2 ]
+    ln -s "$TEST_DIR/proj" "$TEST_DIR/plink"
+    local c
+    for c in "cd $TEST_DIR/proj && git push" "cd '$TEST_DIR/proj' && git push" \
+             "cd \"$TEST_DIR/proj/\" && git push" "cd . && git push" \
+             "cd $TEST_DIR/plink && git push" "git -C . push" "git -C $TEST_DIR/proj push" \
+             "cd -- $TEST_DIR/proj && git push"; do
+        run_from "$TEST_DIR/proj" "$c"
+        [ "$status" -eq 2 ] || { echo "not gated: $c"; false; }
+    done
 }
 
-@test "pre-push-ci: cd and -C compose, in order" {
+@test "pre-push-ci: a cd named only in a commit message does not skip the gate" {
     mk_red_project
-    mkdir -p "$TEST_DIR/proj/sub"
-    run_from "$TEST_DIR" "cd proj/sub && cd .. && git -C sub -C .. push"
+    run_from "$TEST_DIR/proj" "git commit -m 'docs: cd elsewhere first' && git push"
     [ "$status" -eq 2 ]
 }
 
-# Forms the resolver does not follow keep main's behaviour (the session dir)
-# and say so; the session dir is red here, so main's gate blocks them.
-# A push inside a subshell, `(… git push)`, is not a trigger, as on main: a
-# `(` before git also matched prose lines ("(git push from a subdir)").
-@test "pre-push-ci: a push closed by a subshell paren is not a trigger, as on main" {
-    mk_red_project
-    run_from "$TEST_DIR/proj" "(cd $TEST_DIR/proj && git push)"
-    [ "$status" -eq 0 ]
-    [[ "$output" != *"Pre-push CI check"* ]]
-}
-
-@test "pre-push-ci: the payload's cwd is the base, not the hook's own dir" {
-    mk_red_project; mk_empty_project
-    run_from "$TEST_DIR/empty" "git push" "$TEST_DIR/proj"
-    [ "$status" -eq 2 ]
-}
-
-# A target it cannot resolve keeps the old behaviour (the session's dir) and
-# says so: skipping instead let a red push through that main's gate blocked.
-@test "pre-push-ci: an unresolvable target falls back to the session dir, and says so" {
-    mk_red_project
-    run_from "$TEST_DIR/proj" 'cd "$REPO" && git push'
-    [ "$status" -eq 2 ]
-    [[ "$output" == *"cannot tell which repository"* ]]
-}
-
-@test "pre-push-ci: a cd to a missing dir falls back to the session dir" {
-    mk_red_project
-    run_from "$TEST_DIR/proj" "cd $TEST_DIR/nope && git push"
-    [ "$status" -eq 2 ]
-    [[ "$output" == *"cannot tell which repository"* ]]
-}
-
-@test "pre-push-ci: a brace group or builtin cd is not followed: session dir" {
-    mk_red_project; mk_green_project
-    run_from "$TEST_DIR/proj" "{ cd $TEST_DIR/green && git push; }"
-    [ "$status" -eq 2 ]
-    [[ "$output" == *"cannot tell which repository"* ]]
-    run_from "$TEST_DIR/proj" "builtin cd $TEST_DIR/green && git push"
-    [ "$status" -eq 2 ]
-    [[ "$output" == *"cannot tell which repository"* ]]
-}
-
-@test "pre-push-ci: popd is not guessed: the push stays gated" {
-    mk_red_project; mk_green_project
-    run_from "$TEST_DIR/proj" "pushd $TEST_DIR/green; popd; git push"
-    [ "$status" -eq 2 ]
-}
-
-@test "pre-push-ci: GIT_DIR on the push makes the target unknown" {
-    mk_red_project; mk_green_project
-    run_from "$TEST_DIR/proj" "GIT_DIR=$TEST_DIR/green/.git git push"
-    [[ "$output" == *"cannot tell which repository"* ]]
-}
-
-@test "pre-push-ci: every pushed repository is checked, not only the first" {
-    mk_red_project; mk_green_project
-    run_from "$TEST_DIR/green" "git -C $TEST_DIR/green push && git -C $TEST_DIR/proj push"
-    [ "$status" -eq 2 ]
-    [[ "$output" == *"GREEN-SUITE-RAN"* ]]
-}
-
-@test "pre-push-ci: a push from a subdirectory checks the repository's top level" {
-    mk_red_project; mk_green_project
-    git -C "$TEST_DIR/proj" init -q
-    mkdir -p "$TEST_DIR/proj/scripts"
-    run_from "$TEST_DIR/green" "cd $TEST_DIR/proj/scripts && git push"
-    [ "$status" -eq 2 ]
-}
-
-@test "pre-push-ci: a quoted parenthesis is not taken for a subshell" {
-    mk_red_project; mk_green_project
-    run_from "$TEST_DIR/proj" "(cd $TEST_DIR/green; echo \"(\") && git push"
-    [ "$status" -eq 2 ]
-}
-
-@test "pre-push-ci: a cd in a heredoc, a pipeline or the background does not move the push" {
-    mk_red_project; mk_green_project
-    run_from "$TEST_DIR/proj" "$(printf 'cat <<EOF\ncd %s\nEOF\ngit push' "$TEST_DIR/green")"
-    [ "$status" -eq 2 ]
-    run_from "$TEST_DIR/proj" "cd $TEST_DIR/green | git push"
-    [ "$status" -eq 2 ]
-    run_from "$TEST_DIR/proj" "cd $TEST_DIR/green & git push"
-    [ "$status" -eq 2 ]
-}
-
-@test "pre-push-ci: git -C on an earlier git does not move a later push" {
-    mk_red_project; mk_green_project
-    run_from "$TEST_DIR/proj" "git -C $TEST_DIR/green status && git push"
-    [ "$status" -eq 2 ]
-}
-
-@test "pre-push-ci: git options taking a value do not hide the push" {
-    mk_red_project
-    run_from "$TEST_DIR/proj" "git --namespace foo push"
-    [ "$status" -eq 2 ]
-    [[ "$output" != *"cannot tell"* ]]
-}
-
-@test "pre-push-ci: a cd after the push does not move the target" {
-    mk_red_project; mk_empty_project
-    run_from "$TEST_DIR/proj" "git push && cd $TEST_DIR/empty"
-    [ "$status" -eq 2 ]
-}
-
-@test "pre-push-ci: a prose line starting with '(git push' does not trigger" {
-    mk_red_project
-    run_in "$TEST_DIR/proj" "$(printf 'gh pr create --title t --body "x\n(git push origin) now checked"')"
-    [ "$status" -eq 0 ]
-    run_in "$TEST_DIR/proj" "$(printf 'git commit -F - <<EOF\nsubject\n\n(git push from a subdir now gated)\nEOF')"
-    [ "$status" -eq 0 ]
-}
-
-# Self-application: on the real foundation, `cd <repo> && git push` from an
-# unrelated directory resolves to the repo itself, not to the session's dir.
-@test "pre-push-ci: the resolver finds the real foundation repo behind cd and -C" {
+@test "pre-push-ci: the real foundation repo, pushed by cd to itself, is gated" {
     local repo
     repo=$(cd "$BATS_TEST_DIRNAME/.." && pwd)
-    run bash -c ". '$BATS_TEST_DIRNAME/../scripts/hooks/_policy-triggers.sh'
-        git_push_target_dir 'cd $repo && git push origin main' '$TEST_DIR'
-        git_push_target_dir 'git -C $repo/scripts -C .. push' '$TEST_DIR'"
+    run bash -c "source '$repo/scripts/hooks/_policy-triggers.sh' && git_push_moves_dir 'cd $repo && git push' '$repo'"
+    [ "$status" -eq 1 ]
+    run bash -c "source '$repo/scripts/hooks/_policy-triggers.sh' && git_push_moves_dir 'cd $repo/website && git push' '$repo'"
     [ "$status" -eq 0 ]
-    [ "${lines[0]}" = "$repo" ]
-    [ "${lines[1]}" = "$repo" ]
-}
-
-@test "pre-push-ci: a cd closed in its own subshell does not move the push" {
-    mk_red_project; mk_empty_project
-    run_from "$TEST_DIR/proj" "(cd $TEST_DIR/empty) && git push"
-    [ "$status" -eq 2 ]
-}
-
-@test "pre-push-ci: a cd on the right of a pipe does not move the push" {
-    mk_red_project; mk_green_project
-    run_from "$TEST_DIR/proj" "echo x | cd $TEST_DIR/green; git push"
-    [ "$status" -eq 2 ]
-}
-
-@test "pre-push-ci: a background job before the push is not followed: session dir" {
-    mk_red_project; mk_green_project
-    run_from "$TEST_DIR/proj" "true & cd $TEST_DIR/green && git push"
-    [ "$status" -eq 2 ]
-    [[ "$output" == *"cannot tell which repository"* ]]
-}
-
-# Second fresh review: each a cd or repository switch the first resolver
-# followed wrongly; all now fall back to the session dir (red), as on main.
-@test "pre-push-ci: a monorepo app dir keeps its own suite" {
-    mkdir -p "$TEST_DIR/mono/app"
-    git -C "$TEST_DIR/mono" init -q
-    printf '{"name":"app","scripts":{"test":"exit 1"}}' > "$TEST_DIR/mono/app/package.json"
-    run_from "$TEST_DIR/mono/app" "git push"
-    [ "$status" -eq 2 ]
-}
-
-@test "pre-push-ci: a cd in a backgrounded list does not move the push" {
-    mk_red_project; mk_green_project
-    run_from "$TEST_DIR/proj" "cd $TEST_DIR/green && make & git push"
-    [ "$status" -eq 2 ]
-}
-
-@test "pre-push-ci: a cd inside a quoted script does not move the push" {
-    mk_red_project; mk_green_project
-    run_from "$TEST_DIR/proj" "bash -c 'npm ci; cd $TEST_DIR/green; ls' && git push"
-    [ "$status" -eq 2 ]
-}
-
-@test "pre-push-ci: -C after GIT_DIR or --git-dir does not make the repo known" {
-    mk_red_project; mk_green_project
-    run_from "$TEST_DIR/proj" "GIT_DIR=$TEST_DIR/proj/.git git -C $TEST_DIR/green push"
-    [ "$status" -eq 2 ]
-    run_from "$TEST_DIR/proj" "git --git-dir=$TEST_DIR/proj/.git -C $TEST_DIR/green push"
-    [ "$status" -eq 2 ]
-}
-
-@test "pre-push-ci: a cd in a piped brace group does not move the push" {
-    mk_red_project; mk_green_project
-    run_from "$TEST_DIR/proj" "{ cd $TEST_DIR/green; } | cat; git push"
-    [ "$status" -eq 2 ]
-}
-
-@test "pre-push-ci: a cd in a branch that may not run does not move the push" {
-    mk_red_project; mk_green_project
-    run_from "$TEST_DIR/proj" "if false; then cd $TEST_DIR/green; fi; git push"
-    [ "$status" -eq 2 ]
-    run_from "$TEST_DIR/proj" "case x in a) cd $TEST_DIR/green;; esac; git push"
-    [ "$status" -eq 2 ]
-}
-
-@test "pre-push-ci: a quoted tilde is a literal directory, not HOME" {
-    mk_red_project
-    mkdir -p "$TEST_DIR/proj/~"
-    run_from "$TEST_DIR/proj" "cd '~' && git push"
-    [ "$status" -eq 0 ]
-    [[ "$output" == *"Pre-push CI check: $TEST_DIR/proj/~"* ]] || [[ "$output" == *"/proj/~ ==="* ]]
-}
-
-# Third fresh review.
-@test "pre-push-ci: a cd that only runs if a test passes is not followed" {
-    mk_red_project; mk_green_project
-    run_from "$TEST_DIR/proj" "false && cd $TEST_DIR/green; git push"
-    [ "$status" -eq 2 ]
-    run_from "$TEST_DIR/proj" "[ -d /nope ] && cd $TEST_DIR/green; git push"
-    [ "$status" -eq 2 ]
-}
-
-@test "pre-push-ci: chained cd steps are still followed" {
-    mk_red_project
-    mkdir -p "$TEST_DIR/proj/sub"
-    mk_green_project
-    run_from "$TEST_DIR/green" "cd $TEST_DIR/proj/sub && cd .. && git push"
-    [ "$status" -eq 2 ]
-    [[ "$output" != *"cannot tell"* ]]
-}
-
-@test "pre-push-ci: a cd inside a comment is not followed" {
-    mk_red_project; mk_green_project
-    run_from "$TEST_DIR/proj" "$(printf 'echo hi # note; cd %s\ngit push' "$TEST_DIR/green")"
-    [ "$status" -eq 2 ]
-}
-
-@test "pre-push-ci: cd .. after a symlink goes back the way the shell does" {
-    mk_red_project; mk_green_project
-    mkdir -p "$TEST_DIR/home"
-    mkdir -p "$TEST_DIR/phys/data/proj"
-    ln -s "$TEST_DIR/phys/data/proj" "$TEST_DIR/home/link"
-    mv "$TEST_DIR/proj" "$TEST_DIR/home/proj"
-    # logical: home/link/.. = home -> -C proj = home/proj (red)
-    run_from "$TEST_DIR/green" "cd $TEST_DIR/home/link && cd .. && git -C proj push"
-    [ "$status" -eq 2 ]
-}
-
-@test "pre-push-ci: prose naming '(git push' in a PR body does not trigger" {
-    mk_red_project
-    run_in "$TEST_DIR/proj" 'gh pr create --title t --body "the gate now follows (git push from a subdir)."'
-    [ "$status" -eq 0 ]
-}
-
-@test "pre-push-ci: one repository is checked once even when two pushes reach it" {
-    mk_green_project
-    git -C "$TEST_DIR/green" init -q
-    mkdir -p "$TEST_DIR/green/scripts"
-    run_from "$TEST_DIR/green" "cd scripts; git push origin a; cd ..; git push origin b"
-    [[ "$output" != *"cannot tell"* ]]
-    [ "$status" -eq 0 ]
-    [ "$(grep -c GREEN-SUITE-RAN <<<"$output")" -eq 1 ]
-}
-
-# Fourth fresh review.
-@test "pre-push-ci: a second push in the same step keeps the old behaviour" {
-    mk_red_project; mk_green_project
-    run_from "$TEST_DIR/proj" "git -C $TEST_DIR/green push & git -C $TEST_DIR/proj push"
-    [ "$status" -eq 2 ]
-    run_from "$TEST_DIR/proj" "git -C $TEST_DIR/green push || git -C $TEST_DIR/proj push"
-    [ "$status" -eq 2 ]
-}
-
-@test "pre-push-ci: a repository reached through a symlink runs once" {
-    mk_green_project
-    git -C "$TEST_DIR/green" init -q
-    mkdir -p "$TEST_DIR/green/scripts"
-    ln -s "$TEST_DIR/green" "$TEST_DIR/glink"
-    run_from "$TEST_DIR/glink/scripts" "git push origin a; cd ..; git push origin b"
-    [ "$status" -eq 0 ]
-    [ "$(grep -c GREEN-SUITE-RAN <<<"$output")" -eq 1 ]
-}
-
-@test "pre-push-ci: a long command resolves fast" {
-    mk_green_project
-    local cmd i
-    cmd=$(for i in $(seq 1 3000); do printf 'echo %s\n' "$i"; done; printf 'git push')
-    SECONDS=0
-    run_from "$TEST_DIR/green" "$cmd"
-    [ "$status" -eq 0 ]
-    [ "$SECONDS" -lt 10 ]
-}
-
-# Fifth fresh review: the gate runs a suite chosen by the command's text,
-# before the user approves the push. Only a repository under the session's
-# project or a declared root is followed; any other keeps main's behaviour.
-@test "pre-push-ci: a repo outside the session and the trusted roots is not run" {
-    mk_red_project; mk_green_project
-    unset PRE_PUSH_CI_TRUSTED_ROOTS
-    run_from "$TEST_DIR/green" "cd $TEST_DIR/proj && git push" "$TEST_DIR/green"
-    [ "$status" -eq 0 ]
-    [[ "$output" == *"GREEN-SUITE-RAN"* ]]
-    [[ "$output" == *"not in the session's repository"* ]]
-    run_from "$TEST_DIR/proj" "git -C $TEST_DIR/green push" "$TEST_DIR/proj"
-    [ "$status" -eq 2 ]
-    [[ "$output" != *"GREEN-SUITE-RAN"* ]]
-}
-
-@test "pre-push-ci: a dir of the session's repository needs no trusted root" {
-    mk_green_project
-    mkdir -p "$TEST_DIR/green/app"
-    printf '{ "scripts": { "test": "exit 1" } }' > "$TEST_DIR/green/app/package.json"
-    git -C "$TEST_DIR/green" init -q
-    unset PRE_PUSH_CI_TRUSTED_ROOTS
-    run_from "$TEST_DIR/green" "cd app && git push" "$TEST_DIR/green"
-    [ "$status" -eq 2 ]
-}
-
-@test "pre-push-ci: a trusted root may start with ~ and a missing root is skipped" {
-    mk_red_project; mk_green_project
-    HOME="$TEST_DIR" PRE_PUSH_CI_TRUSTED_ROOTS="$TEST_DIR/none:~" \
-        run_from "$TEST_DIR/green" "cd $TEST_DIR/proj && git push" "$TEST_DIR/green"
-    [ "$status" -eq 2 ]
-    [[ "$output" != *"not in the session's repository"* ]]
-}
-
-@test "pre-push-ci: a root is a whole directory, not a name prefix" {
-    mk_green_project
-    mkdir -p "$TEST_DIR/trusted-not"
-    printf '{ "scripts": { "test": "exit 1" } }' > "$TEST_DIR/trusted-not/package.json"
-    mkdir -p "$TEST_DIR/trusted"
-    PRE_PUSH_CI_TRUSTED_ROOTS="$TEST_DIR/trusted" \
-        run_from "$TEST_DIR/green" "cd $TEST_DIR/trusted-not && git push" "$TEST_DIR/green"
-    [ "$status" -eq 0 ]
-    [[ "$output" == *"GREEN-SUITE-RAN"* ]]
-}
-
-@test "pre-push-ci: 'push' inside a branch, an option or a path is not a second push" {
-    mk_red_project; mk_green_project
-    cp -r "$TEST_DIR/proj" "$TEST_DIR/pushkit"
-    run_from "$TEST_DIR/green" "cd $TEST_DIR/proj && git push -u origin fix/pre-push-ci"
-    [ "$status" -eq 2 ]
-    [[ "$output" != *"cannot tell"* ]]
-    run_from "$TEST_DIR/green" "cd $TEST_DIR/proj && git push --push-option=ci.skip"
-    [ "$status" -eq 2 ]
-    [[ "$output" != *"cannot tell"* ]]
-    run_from "$TEST_DIR/green" "git -C $TEST_DIR/pushkit push"
-    [ "$status" -eq 2 ]
-    [[ "$output" != *"cannot tell"* ]]
-}
-
-@test "pre-push-ci: a second push in a subshell still keeps the old behaviour" {
-    mk_red_project; mk_green_project
-    run_from "$TEST_DIR/proj" "git -C $TEST_DIR/green push || (git -C $TEST_DIR/proj push)"
-    [ "$status" -eq 2 ]
-}
-
-# git -C calls chdir(): `..` is taken from the physical directory, not the
-# shell's logical one.
-@test "pre-push-ci: git -C .. after a cd through a symlink is physical, as git does" {
-    mkdir -p "$TEST_DIR/phys/data/proj" "$TEST_DIR/home"
-    printf '{ "scripts": { "test": "exit 1" } }' > "$TEST_DIR/phys/data/package.json"
-    printf '{ "scripts": { "test": "echo GREEN-SUITE-RAN" } }' > "$TEST_DIR/home/package.json"
-    ln -s "$TEST_DIR/phys/data/proj" "$TEST_DIR/home/link"
-    run_from "$TEST_DIR/home" "cd link && git -C .. push" "$TEST_DIR/home"
-    [ "$status" -eq 2 ]
-    [[ "$output" != *"GREEN-SUITE-RAN"* ]]
-}
-
-# Sixth fresh review.
-@test "pre-push-ci: a session dir that is no repository trusts nothing below it" {
-    mkdir -p "$TEST_DIR/home/evil"
-    printf '{ "scripts": { "test": "exit 1" } }' > "$TEST_DIR/home/evil/package.json"
-    unset PRE_PUSH_CI_TRUSTED_ROOTS
-    run_from "$TEST_DIR/home" "cd evil && git push" "$TEST_DIR/home"
-    [ "$status" -eq 0 ]
-    [[ "$output" == *"not in the session's repository"* ]]
-}
-
-# mk_repo_with_worktree: $TEST_DIR/R (green, one commit) and its worktree
-# $TEST_DIR/R-wt beside it, holding a red suite.
-mk_repo_with_worktree() {
-    mkdir -p "$TEST_DIR/R"
-    printf '{ "scripts": { "test": "echo GREEN-SUITE-RAN" } }' > "$TEST_DIR/R/package.json"
-    git -C "$TEST_DIR/R" init -q
-    git -C "$TEST_DIR/R" add package.json
-    git -C "$TEST_DIR/R" -c user.name=t -c user.email=t@t commit -qm init
-    git -C "$TEST_DIR/R" worktree add -q "$TEST_DIR/R-wt" -b wt
-    printf '{ "scripts": { "test": "exit 1" } }' > "$TEST_DIR/R-wt/package.json"
-}
-
-@test "pre-push-ci: a worktree beside the session's repo is followed" {
-    mk_repo_with_worktree
-    unset PRE_PUSH_CI_TRUSTED_ROOTS
-    run_from "$TEST_DIR/R" "cd ../R-wt && git push" "$TEST_DIR/R"
-    [ "$status" -eq 2 ]
-    [[ "$output" != *"not in the session's repository"* ]]
-}
-
-@test "pre-push-ci: a session in a worktree follows a push to the main checkout" {
-    mk_repo_with_worktree
-    unset PRE_PUSH_CI_TRUSTED_ROOTS
-    run_from "$TEST_DIR/R-wt" "git -C ../R push" "$TEST_DIR/R-wt"
-    [ "$status" -eq 0 ]
-    [[ "$output" == *"GREEN-SUITE-RAN"* ]]
-}
-
-@test "pre-push-ci: a push not led by git is reported, not guessed" {
-    mk_red_project; mk_green_project
-    run_from "$TEST_DIR/green" "echo y | git -C $TEST_DIR/proj push" "$TEST_DIR/green"
-    [[ "$output" == *"cannot tell"* ]]
-}
-
-@test "pre-push-ci: a push from an app dir also runs the repository's own suite" {
-    mkdir -p "$TEST_DIR/R/website"
-    git -C "$TEST_DIR/R" init -q
-    printf '{ "scripts": { "test": "exit 1" } }' > "$TEST_DIR/R/package.json"
-    printf '{ "scripts": { "test": "echo GREEN-SUITE-RAN" } }' > "$TEST_DIR/R/website/package.json"
-    run_from "$TEST_DIR/R" "cd website && git push" "$TEST_DIR/R"
-    [ "$status" -eq 2 ]
-    [[ "$output" == *"GREEN-SUITE-RAN"* ]]
 }

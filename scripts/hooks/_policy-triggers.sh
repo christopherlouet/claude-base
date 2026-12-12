@@ -64,135 +64,35 @@ is_git_push_command() {
     <<<"$(strip_msg_values "$1")"
 }
 
-# `git`, then a `push` word in the same simple command (a word ending in git
-# counts too: the error only keeps the old behaviour).
-_PPT_SECOND_PUSH='git[[:space:]]([^;&|]*[[:space:]])?push([[:space:]]|$|[;&|)])'
-
-# Prints, one per line, the directories the `git … push` commands of <cmd> run
-# in, starting from <base>. It follows only the plain forms: `cd DIR`/`pushd
-# DIR` as a whole `&&`/`;` step before the push, and `git -C DIR … push`.
-# Anything else that may change the directory before a push — a quote, a
-# subshell, a brace group, a pipe, a background job, a heredoc, a substitution,
-# if/case/loops, `popd`, a `cd` it does not parse, GIT_DIR/GIT_WORK_TREE,
-# --git-dir/--work-tree, a missing dir — returns 1, and the caller keeps its
-# old behaviour (the session's dir). A shell parser here was wrong in a new
-# way at every review; the plain forms are what agents actually write.
-git_push_target_dir() {
-  local +x cmd dir="$2" seg t i n arg prefix="" found="" k lost=0 cond prevcd=0
-  local +x -a toks segs
+# git_push_moves_dir <cmd> <dir>: 0 when the pushes of <cmd> may leave from
+# another directory than <dir>: a cd/pushd/-C to anything but `.` or <dir>'s
+# own absolute path (quoted, or through a symlink), popd, a bare cd, or
+# GIT_DIR / GIT_WORK_TREE / --git-dir / --work-tree. Any other relative name
+# counts as a move: the shell's cd may take it from CDPATH. A word match, not a shell
+# parser: guessing WHERE a shell lands was wrong in a new way at every review.
+# A false "moves" only skips a local check the real CI still makes; a miss
+# keeps the old behaviour (<dir> is checked).
+git_push_moves_dir() {
+  local +x cmd w arg want=0 base
+  local +x -a words
   cmd=$(strip_msg_values "$1")
-  # A step joined by && runs only if the one before it succeeded: a cd there
-  # is followed only after another followed cd (`cd a && cd b`).
-  cmd=${cmd//&&/$'\n\001'}; cmd=${cmd//;/$'\n'}
-  n=0
-  while IFS= read -r seg; do segs[n]=$seg; n=$((n + 1)); done <<<"$cmd"
-  k=0
-  while [ "$k" -lt "$n" ]; do
-    seg=${segs[k]}; k=$((k + 1))
-    cond=0
-    case "$seg" in $'\001'*) seg=${seg#$'\001'}; cond=1 ;; esac
-    if case "$seg" in *push*) is_git_push_command "$seg" ;; *) false ;; esac; then
-      # A second push in the same step (`git push a || git -C b push`,
-      # `… & …`, `… | …`, `(git push)`) is not read: keep the old behaviour.
-      # Only a `git … push` pair of words counts: `push` inside a branch
-      # (`fix/pre-push`), an option (`--push-option`) or a path is no push.
-      [[ "${seg#*push}" =~ $_PPT_SECOND_PUSH ]] && return 1
-      # Before this push: a dir change it did not follow, or one hidden in a
-      # form it does not read?
-      [ "$lost" = 0 ] || return 1
-      if _ppt_mentions_dir_change "$prefix" && _ppt_is_complex "$prefix"; then return 1; fi
-      read -r -a toks <<<"$seg" || true
-      i=0
-      while [ "$i" -lt "${#toks[@]}" ]; do
-        case "${toks[i]}" in
-          GIT_DIR=*|GIT_WORK_TREE=*) return 1 ;;
-          env|command|nohup|nice|sudo|time|[A-Za-z_]*=*) i=$((i + 1)) ;;
-          *) break ;;
-        esac
-      done
-      t=${toks[i]:-}
-      # A push not led by git (`echo y | git -C a push`, `sudo -u x git
-      # push`, `cd x & git push`) is not read: keep the old behaviour.
-      [ "${t##*/}" = git ] || return 1
-      arg=$dir; i=$((i + 1))
-      while [ "$i" -lt "${#toks[@]}" ]; do
-        case "${toks[i]}" in
-          push) break ;;
-          -C) arg=$(_ppt_resolve_dir "$arg" "${toks[i + 1]:-}" -P) || return 1; i=$((i + 2)) ;;
-          -c|--namespace|--super-prefix|--config-env) i=$((i + 2)) ;;
-          --git-dir|--git-dir=*|--work-tree|--work-tree=*) return 1 ;;
-          -*) i=$((i + 1)) ;;
-          *) return 1 ;;
-        esac
-      done
-      case $'\n'"$found" in *$'\n'"$arg"$'\n'*) ;; *) found="$found$arg"$'\n' ;; esac
-    else
-      read -r -a toks <<<"$seg" || true
-      # A whole step `cd DIR` (DIR may be quoted): one word after cd, or two
-      # after `cd --`, nothing else in the step.
-      arg=""; [ "${toks[1]:-}" = "--" ] && arg=1
-      if { [ "${toks[0]:-}" = cd ] || [ "${toks[0]:-}" = pushd ]; } \
-         && [ "${#toks[@]}" -le $((arg ? 3 : 2)) ] \
-         && { [ "$cond" = 0 ] || [ "$prevcd" = 1 ]; }; then
-        arg=${toks[1]:-}
-        [ "$arg" = "--" ] && arg=${toks[2]:-}
-        dir=$(_ppt_resolve_dir "$dir" "$arg") || return 1
-        # Followed: its own quoting is not a hidden form, but a cd split out
-        # of a quoted script (`bash -c '…; cd x; …'`) must still be seen.
-        prefix="${prefix}cd X"$'\n'
-        prevcd=1
-        continue
-      elif _ppt_mentions_dir_change "$seg"; then
-        lost=1   # popd, `xargs cd`, `builtin cd`, GIT_DIR=… exported
-      fi
+  case "$cmd" in *GIT_DIR=*|*GIT_WORK_TREE=*|*--git-dir*|*--work-tree*) return 0 ;; esac
+  base=$(cd -P -- "$2" 2>/dev/null && pwd -P) || return 0
+  cmd=${cmd//[;&|()\{\}]/ }
+  read -r -d '' -a words <<<"$cmd" || true
+  for w in ${words[@]+"${words[@]}"}; do
+    if [ "$want" = 1 ]; then
+      want=0
+      [ "$w" = -- ] && { want=1; continue; }
+      arg=$w
+      case "$arg" in \'*\') arg=${arg#\'}; arg=${arg%\'} ;; \"*\") arg=${arg#\"}; arg=${arg%\"} ;; esac
+      case "$arg" in ""|*[\'\"\$\`\\*?\[~]*) return 0 ;; /*|.) ;; *) return 0 ;; esac
+      [ "$(cd -P -- "$arg" 2>/dev/null && pwd -P)" = "$base" ] || return 0
+      continue
     fi
-    prefix="$prefix$seg"$'\n'
-    prevcd=0
+    case "$w" in cd|pushd|-C) want=1 ;; popd) return 0 ;; esac
   done
-  [ -n "$found" ] || return 1
-  printf '%s' "$found"
-}
-
-# _ppt_mentions_dir_change <text>: 0 if <text> names something that can move
-# the directory or the repository a push uses.
-_ppt_mentions_dir_change() {
-  case "$1" in *cd*|*pushd*|*popd*|*GIT_*|*--git-dir*|*--work-tree*) ;; *) return 1 ;; esac
-  grep -qE '(^|[^A-Za-z0-9_-])(cd|pushd|popd)([^A-Za-z0-9_-]|$)|GIT_DIR|GIT_WORK_TREE|--git-dir|--work-tree' <<<"$1"
-}
-
-# _ppt_is_complex <text>: 0 if <text> holds a shell form the resolver does not
-# follow (quotes, subshells, groups, pipes, background, redirections,
-# substitutions, heredocs, control flow).
-_ppt_is_complex() {
-  grep -qE "[#|&(){}<>\`\$'\"\\\\]|(^|[[:space:]])(if|then|else|elif|fi|case|esac|for|while|until|do|done|select|function|exec|eval|source|builtin|\.)([[:space:]]|$)" <<<"$1"
-}
-
-# _ppt_resolve_dir <base> <arg> [-P]: absolute path of <arg> from <base>, logical
-# as the shell's cd, or physical with -P,
-# or 1 if <arg> needs the shell to expand it or names no directory. An empty
-# <base> (already unknown) stays unknown unless <arg> is absolute.
-_ppt_resolve_dir() {
-  local +x base="$1" arg="$2" p
-  local +x quoted=0
-  case "$arg" in
-    \'*\') arg=${arg#\'}; arg=${arg%\'}; quoted=1 ;;
-    \"*\") arg=${arg#\"}; arg=${arg%\"}; quoted=1
-           case "$arg" in *[\$\`\\\"]*) return 1 ;; esac ;;
-  esac
-  # A quoted ~ is a literal directory name for the shell, never $HOME.
-  [ "$quoted" = 1 ] && case "$arg" in \~*) arg="./$arg" ;; esac
-  case "$arg" in
-    ""|-|*[\'\"\$\`\\*?\[]*) return 1 ;;
-    \~) p=$HOME ;;
-    \~/*) p="$HOME/${arg#\~/}" ;;
-    \~*) return 1 ;;
-    /*) p=$arg ;;
-    *) [ -n "$base" ] || return 1; p="$base/$arg" ;;
-  esac
-  # Logical, as the shell's own cd: a later `cd ..` crosses back a symlink.
-  # -P for `git -C`: git calls chdir(), which takes `..` physically.
-  if [ "${3:-}" = -P ]; then (cd -P -- "$p" 2>/dev/null && pwd -P)
-  else (cd -- "$p" 2>/dev/null && pwd); fi
+  return 1
 }
 
 # Trigger on the common deploy invocations. An earlier pattern required the

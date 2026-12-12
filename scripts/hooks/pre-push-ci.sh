@@ -20,16 +20,12 @@ set -u
 # Un-export every name this hook assigns: one the caller's shell exports
 # would carry the tool input into every program run here, and past 128 KB
 # each exec fails (E2BIG). tests/hooks-exported-names.bats derives the list.
-export -n CMD FAILED INPUT NODE_RUN NPM_PLACEHOLDER _base _dir _dirs _done _session _session_git _target _targets _top c d n rc root roots 2>/dev/null || true
+export -n CMD FAILED NODE_RUN NPM_PLACEHOLDER _dir n rc 2>/dev/null || true
 
 [ "${SKIP_PRE_PUSH_CI:-0}" = "1" ] && exit 0
 command -v jq >/dev/null 2>&1 || exit 0
 
-INPUT=$(cat 2>/dev/null || true)
-CMD=$(jq -r '.tool_input.command // empty' <<<"$INPUT" 2>/dev/null || true)
-# The session's directory as Claude Code reports it; the hook's own cwd is the
-# fallback. Only the base: the push may target another repo (below).
-_base=$(jq -r '.cwd // empty' <<<"$INPUT" 2>/dev/null || true)
+CMD=$(cat 2>/dev/null | jq -r '.tool_input.command // empty' 2>/dev/null || true)
 [ -z "$CMD" ] && exit 0
 
 # Trigger detection (incl. the message-value strip so a payload NAMING
@@ -65,23 +61,23 @@ else
   node_runtime_select() { NODE_RUN=(); return 0; }
 fi
 is_git_push_command "$CMD" || exit 0
-# Check the repositories being PUSHED, not the session's directory: `cd X &&
-# git push` and `git -C X push` push X, from the repository's top level. When
-# the resolver cannot tell, or a core without it (older copy) is installed,
-# the gate keeps its old behaviour: the session's directory.
-declare -F git_push_target_dir >/dev/null 2>&1 \
-  || git_push_target_dir() { return 1; }
-if ! _targets=$(git_push_target_dir "$CMD" "${_base:-$PWD}"); then
-  echo >&2 "[pre-push-ci] cannot tell which repository this push runs in (a variable, a heredoc, popd, a quoted path with a space...): checking the session's directory, as before."
-  _targets=${_base:-$PWD}
+# A push that may leave from another directory (`cd OTHER && git push`, `git
+# -C OTHER push`) is not checked here: the session's suite says nothing about
+# OTHER, and running OTHER's suite would run code the command chose, before
+# the user approves it. OTHER's own hooks and CI check it. An older core
+# without the helper keeps the old behaviour.
+if declare -F git_push_moves_dir >/dev/null 2>&1 \
+   && git_push_moves_dir "$CMD" "$PWD"; then
+  echo >&2 "[pre-push-ci] this push may run in another directory (cd, pushd, git -C...): its CI is not run here; that repository's own hooks and CI check it."
+  exit 0
 fi
 # Claude Code feeds a blocking hook's STDERR back and drops its stdout: all the
 # gate prints goes there, or a red push blocks with "No stderr output".
 exec 1>&2
 gate_budget_init
 
-run_local_ci() {
-echo "=== Pre-push CI check: $PWD ==="
+echo "=== Pre-push CI check ==="
+FAILED=0
 
 # `npm init -y` writes a test script that ALWAYS exits 1 — no npm suite, not a
 # red one: running it refused every push of a fresh project. It means "no NPM
@@ -151,71 +147,6 @@ elif [ -f go.mod ]; then
   rc=$?; gate_block_if_timed_out "$rc" "pre-push-ci"
   [ "$rc" -ne 0 ] && FAILED=1
 fi
-}
-
-# Where the suites run for a push from <dir>: <dir> itself when it holds a
-# stack file (a monorepo's app/), and the repository's top level, since the
-# push sends the whole repository. Physical paths, so one repository reached
-# through a symlink runs once.
-ci_dirs_for() {
-  local +x d
-  if [ -f "$1/package.json" ] || [ -f "$1/pyproject.toml" ] \
-     || [ -f "$1/requirements.txt" ] || [ -f "$1/go.mod" ]; then
-    (cd -P -- "$1" 2>/dev/null && pwd -P)
-  fi
-  d=$(git -C "$1" rev-parse --show-toplevel 2>/dev/null) || d=$1
-  (cd -P -- "$d" 2>/dev/null && pwd -P)
-}
-
-# The repository's object store, shared by all its worktrees (physical).
-git_common_dir() {
-  local +x c
-  c=$(git -C "$1" rev-parse --git-common-dir 2>/dev/null) || return 1
-  case "$c" in /*) ;; *) c=$1/$c ;; esac
-  (cd -P -- "$c" 2>/dev/null && pwd -P)
-}
-
-# The hook runs before the user approves the command, so the command's text
-# must not pick which code runs: a repository is followed only when it is the
-# session's repository (any of its worktrees) or lies under a root listed in
-# PRE_PUSH_CI_TRUSTED_ROOTS (colon-separated, a leading ~ is HOME). A session
-# directory that is no repository trusts nothing by itself. Any other target
-# is checked in the session's directory, as before.
-_session=$(cd -P -- "${_base:-$PWD}" 2>/dev/null && pwd -P) || _session=${_base:-$PWD}
-_session_git=$(git_common_dir "$_session") || _session_git=""
-is_trusted_dir() {
-  local +x root roots=${PRE_PUSH_CI_TRUSTED_ROOTS:-}
-  if [ -n "$_session_git" ] && [ "$(git_common_dir "$1")" = "$_session_git" ]; then
-    return 0
-  fi
-  while IFS= read -r root; do
-    # shellcheck disable=SC2088  # a literal ~ from the setting, expanded here
-    case "$root" in "~") root=$HOME ;; "~/"*) root=$HOME/${root#"~/"} ;; esac
-    [ -n "$root" ] || continue
-    root=$(cd -P -- "$root" 2>/dev/null && pwd -P) || continue
-    case "$1/" in "${root%/}/"*) return 0 ;; esac
-  done <<<"${roots//:/$'\n'}"
-  return 1
-}
-
-FAILED=0
-_done=""
-# fds 3 and 4, not stdin: a test suite reading stdin would eat the lists.
-while IFS= read -r _target <&3; do
-  [ -n "$_target" ] || continue
-  _dirs=$(ci_dirs_for "$_target")
-  if [ -z "$_dirs" ] || ! is_trusted_dir "${_dirs##*$'\n'}"; then
-    echo "[pre-push-ci] $_target is not in the session's repository or under PRE_PUSH_CI_TRUSTED_ROOTS: checking the session's directory, as before."
-    _dirs=$(ci_dirs_for "$_session")
-  fi
-  while IFS= read -r _top <&4; do
-    [ -n "$_top" ] || continue
-    case $'\n'"$_done" in *$'\n'"$_top"$'\n'*) continue ;; esac
-    _done="$_done$_top"$'\n'
-    cd -- "$_top" 2>/dev/null || continue
-    run_local_ci
-  done 4<<<"$_dirs"
-done 3<<<"$_targets"
 
 if [ "$FAILED" -ne 0 ]; then
   echo "BLOCKED: Local CI failed. Fix before pushing. (Bypass: set SKIP_PRE_PUSH_CI=1 in the environment Claude Code runs in; a prefix on the command does not reach this hook.)"
