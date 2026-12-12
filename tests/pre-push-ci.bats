@@ -16,6 +16,9 @@ HOOK="$BATS_TEST_DIRNAME/../scripts/hooks/pre-push-ci.sh"
 setup() {
     skip_if_no_jq
     setup_test_dir
+    # The fixtures sit side by side in TEST_DIR: trust it, so a push to a
+    # sibling repo is followed. The trust tests below narrow or unset it.
+    export PRE_PUSH_CI_TRUSTED_ROOTS="$TEST_DIR"
 }
 teardown() { teardown_test_dir; }
 
@@ -588,4 +591,67 @@ run_from() {
     run_from "$TEST_DIR/green" "$cmd"
     [ "$status" -eq 0 ]
     [ "$SECONDS" -lt 10 ]
+}
+
+# Fifth fresh review: the gate runs a suite chosen by the command's text,
+# before the user approves the push. Only a repository under the session's
+# project or a declared root is followed; any other keeps main's behaviour.
+@test "pre-push-ci: a repo outside the session and the trusted roots is not run" {
+    mk_red_project; mk_green_project
+    unset PRE_PUSH_CI_TRUSTED_ROOTS
+    run_from "$TEST_DIR/green" "cd $TEST_DIR/proj && git push" "$TEST_DIR/green"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"GREEN-SUITE-RAN"* ]]
+    [[ "$output" == *"not under the session's project"* ]]
+    run_from "$TEST_DIR/proj" "git -C $TEST_DIR/green push" "$TEST_DIR/proj"
+    [ "$status" -eq 2 ]
+    [[ "$output" != *"GREEN-SUITE-RAN"* ]]
+}
+
+@test "pre-push-ci: a repo under the session's project needs no trusted root" {
+    mk_green_project
+    mkdir -p "$TEST_DIR/green/app"
+    printf '{ "scripts": { "test": "exit 1" } }' > "$TEST_DIR/green/app/package.json"
+    unset PRE_PUSH_CI_TRUSTED_ROOTS
+    run_from "$TEST_DIR/green" "cd app && git push" "$TEST_DIR/green"
+    [ "$status" -eq 2 ]
+}
+
+@test "pre-push-ci: a trusted root may start with ~ and a missing root is skipped" {
+    mk_red_project; mk_green_project
+    HOME="$TEST_DIR" PRE_PUSH_CI_TRUSTED_ROOTS="$TEST_DIR/none:~" \
+        run_from "$TEST_DIR/green" "cd $TEST_DIR/proj && git push" "$TEST_DIR/green"
+    [ "$status" -eq 2 ]
+    [[ "$output" != *"not under the session's project"* ]]
+}
+
+@test "pre-push-ci: a root is a whole directory, not a name prefix" {
+    mk_green_project
+    mkdir -p "$TEST_DIR/trusted-not"
+    printf '{ "scripts": { "test": "exit 1" } }' > "$TEST_DIR/trusted-not/package.json"
+    mkdir -p "$TEST_DIR/trusted"
+    PRE_PUSH_CI_TRUSTED_ROOTS="$TEST_DIR/trusted" \
+        run_from "$TEST_DIR/green" "cd $TEST_DIR/trusted-not && git push" "$TEST_DIR/green"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"GREEN-SUITE-RAN"* ]]
+}
+
+@test "pre-push-ci: 'push' inside a branch, an option or a path is not a second push" {
+    mk_red_project; mk_green_project
+    cp -r "$TEST_DIR/proj" "$TEST_DIR/pushkit"
+    run_from "$TEST_DIR/green" "cd $TEST_DIR/proj && git push -u origin fix/pre-push-ci"
+    [ "$status" -eq 2 ]
+    [[ "$output" != *"cannot tell"* ]]
+    run_from "$TEST_DIR/green" "cd $TEST_DIR/proj && git push --push-option=ci.skip"
+    [ "$status" -eq 2 ]
+    [[ "$output" != *"cannot tell"* ]]
+    run_from "$TEST_DIR/green" "git -C $TEST_DIR/pushkit push"
+    [ "$status" -eq 2 ]
+    [[ "$output" != *"cannot tell"* ]]
+}
+
+@test "pre-push-ci: a second push in a subshell still keeps the old behaviour" {
+    mk_red_project; mk_green_project
+    run_from "$TEST_DIR/proj" "git -C $TEST_DIR/green push || (git -C $TEST_DIR/proj push)"
+    [ "$status" -eq 2 ]
 }

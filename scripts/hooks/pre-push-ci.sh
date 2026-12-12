@@ -20,7 +20,7 @@ set -u
 # Un-export every name this hook assigns: one the caller's shell exports
 # would carry the tool input into every program run here, and past 128 KB
 # each exec fails (E2BIG). tests/hooks-exported-names.bats derives the list.
-export -n CMD FAILED INPUT NODE_RUN NPM_PLACEHOLDER _base _dir _done _target _targets _top n rc 2>/dev/null || true
+export -n CMD FAILED INPUT NODE_RUN NPM_PLACEHOLDER _base _dir _done _session _session_top _target _targets _top d n rc root roots 2>/dev/null || true
 
 [ "${SKIP_PRE_PUSH_CI:-0}" = "1" ] && exit 0
 command -v jq >/dev/null 2>&1 || exit 0
@@ -153,22 +153,49 @@ elif [ -f go.mod ]; then
 fi
 }
 
+# Where the suite runs for a push from <dir>: <dir> itself, or the
+# repository's top level when <dir> holds no stack file (`cd scripts && git
+# push`); a monorepo's app/ keeps its own package.json. Physical path, so one
+# repository reached through a symlink runs once.
+ci_dir_for() {
+  local +x d=$1
+  if [ ! -f "$1/package.json" ] && [ ! -f "$1/pyproject.toml" ] \
+     && [ ! -f "$1/requirements.txt" ] && [ ! -f "$1/go.mod" ]; then
+    d=$(git -C "$1" rev-parse --show-toplevel 2>/dev/null) || d=$1
+  fi
+  cd -P -- "$d" 2>/dev/null && pwd -P
+}
+
+# The hook runs before the user approves the command, so the command's text
+# must not pick which code runs: a repository is followed only under the
+# session's project (its worktrees included) or a root listed in
+# PRE_PUSH_CI_TRUSTED_ROOTS (colon-separated, a leading ~ is HOME). Any other
+# is checked in the session's directory, as before.
+_session=$(cd -P -- "${_base:-$PWD}" 2>/dev/null && pwd -P) || _session=${_base:-$PWD}
+_session_top=$(git -C "$_session" rev-parse --show-toplevel 2>/dev/null) || _session_top=$_session
+is_trusted_dir() {
+  local +x root roots=${PRE_PUSH_CI_TRUSTED_ROOTS:-}
+  case "$1/" in "$_session_top/"*) return 0 ;; esac
+  while IFS= read -r root; do
+    # shellcheck disable=SC2088  # a literal ~ from the setting, expanded here
+    case "$root" in "~") root=$HOME ;; "~/"*) root=$HOME/${root#"~/"} ;; esac
+    [ -n "$root" ] || continue
+    root=$(cd -P -- "$root" 2>/dev/null && pwd -P) || continue
+    case "$1/" in "${root%/}/"*) return 0 ;; esac
+  done <<<"${roots//:/$'\n'}"
+  return 1
+}
+
 FAILED=0
 _done=""
 # fd 3, not stdin: a test suite reading stdin would eat the target list.
 while IFS= read -r _target <&3; do
   [ -n "$_target" ] || continue
-  # Run where the push runs, as before; climb to the repository's top level
-  # only when that directory holds no stack file (`cd scripts && git push`).
-  # A monorepo's app/ keeps its own package.json.
-  _top=$_target
-  if [ ! -f "$_target/package.json" ] && [ ! -f "$_target/pyproject.toml" ] \
-     && [ ! -f "$_target/requirements.txt" ] && [ ! -f "$_target/go.mod" ]; then
-    _top=$(git -C "$_target" rev-parse --show-toplevel 2>/dev/null) || _top=$_target
+  _top=$(ci_dir_for "$_target") || continue
+  if ! is_trusted_dir "$_top"; then
+    echo "[pre-push-ci] $_top is not under the session's project or PRE_PUSH_CI_TRUSTED_ROOTS: checking the session's directory, as before."
+    _top=$(ci_dir_for "${_base:-$PWD}") || continue
   fi
-  # One run per repository: two pushes may climb to the same top level, one
-  # through a symlink (rev-parse prints the physical path).
-  _top=$(cd -P -- "$_top" 2>/dev/null && pwd -P) || continue
   case $'\n'"$_done" in *$'\n'"$_top"$'\n'*) continue ;; esac
   _done="$_done$_top"$'\n'
   cd -- "$_top" 2>/dev/null || continue

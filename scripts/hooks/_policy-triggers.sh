@@ -64,6 +64,10 @@ is_git_push_command() {
     <<<"$(strip_msg_values "$1")"
 }
 
+# `git`, then a `push` word in the same simple command (a word ending in git
+# counts too: the error only keeps the old behaviour).
+_PPT_SECOND_PUSH='git[[:space:]]([^;&|]*[[:space:]])?push([[:space:]]|$|[;&|)])'
+
 # Prints, one per line, the directories the `git … push` commands of <cmd> run
 # in, starting from <base>. It follows only the plain forms: `cd DIR`/`pushd
 # DIR` as a whole `&&`/`;` step before the push, and `git -C DIR … push`.
@@ -89,8 +93,10 @@ git_push_target_dir() {
     case "$seg" in $'\001'*) seg=${seg#$'\001'}; cond=1 ;; esac
     if case "$seg" in *push*) is_git_push_command "$seg" ;; *) false ;; esac; then
       # A second push in the same step (`git push a || git -C b push`,
-      # `… & …`, `… | …`) is not read: keep the old behaviour.
-      case "${seg#*push}" in *push*) return 1 ;; esac
+      # `… & …`, `… | …`, `(git push)`) is not read: keep the old behaviour.
+      # Only a `git … push` pair of words counts: `push` inside a branch
+      # (`fix/pre-push`), an option (`--push-option`) or a path is no push.
+      [[ "${seg#*push}" =~ $_PPT_SECOND_PUSH ]] && return 1
       # Before this push: a dir change it did not follow, or one hidden in a
       # form it does not read?
       [ "$lost" = 0 ] || return 1
