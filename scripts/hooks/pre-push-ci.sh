@@ -20,7 +20,7 @@ set -u
 # Un-export every name this hook assigns: one the caller's shell exports
 # would carry the tool input into every program run here, and past 128 KB
 # each exec fails (E2BIG). tests/hooks-exported-names.bats derives the list.
-export -n CMD FAILED INPUT NODE_RUN NPM_PLACEHOLDER _base _dir _target _targets _top n rc 2>/dev/null || true
+export -n CMD FAILED INPUT NODE_RUN NPM_PLACEHOLDER _base _dir _done _target _targets _top n rc 2>/dev/null || true
 
 [ "${SKIP_PRE_PUSH_CI:-0}" = "1" ] && exit 0
 command -v jq >/dev/null 2>&1 || exit 0
@@ -154,6 +154,7 @@ fi
 }
 
 FAILED=0
+_done=""
 # fd 3, not stdin: a test suite reading stdin would eat the target list.
 while IFS= read -r _target <&3; do
   [ -n "$_target" ] || continue
@@ -165,6 +166,9 @@ while IFS= read -r _target <&3; do
      && [ ! -f "$_target/requirements.txt" ] && [ ! -f "$_target/go.mod" ]; then
     _top=$(git -C "$_target" rev-parse --show-toplevel 2>/dev/null) || _top=$_target
   fi
+  # One run per repository: two pushes may climb to the same top level.
+  case $'\n'"$_done" in *$'\n'"$_top"$'\n'*) continue ;; esac
+  _done="$_done$_top"$'\n'
   cd -- "$_top" 2>/dev/null || continue
   run_local_ci
 done 3<<<"$_targets"

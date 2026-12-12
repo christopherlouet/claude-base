@@ -426,7 +426,7 @@ run_from() {
 # unrelated directory resolves to the repo itself, not to the session's dir.
 @test "pre-push-ci: the resolver finds the real foundation repo behind cd and -C" {
     local repo
-    repo=$(cd "$BATS_TEST_DIRNAME/.." && pwd -P)
+    repo=$(cd "$BATS_TEST_DIRNAME/.." && pwd)
     run bash -c ". '$BATS_TEST_DIRNAME/../scripts/hooks/_policy-triggers.sh'
         git_push_target_dir 'cd $repo && git push origin main' '$TEST_DIR'
         git_push_target_dir 'git -C $repo/scripts -C .. push' '$TEST_DIR'"
@@ -504,4 +504,54 @@ run_from() {
     run_from "$TEST_DIR/proj" "cd '~' && git push"
     [ "$status" -eq 0 ]
     [[ "$output" == *"Pre-push CI check: $TEST_DIR/proj/~"* ]] || [[ "$output" == *"/proj/~ ==="* ]]
+}
+
+# Third fresh review.
+@test "pre-push-ci: a cd that only runs if a test passes is not followed" {
+    mk_red_project; mk_green_project
+    run_from "$TEST_DIR/proj" "false && cd $TEST_DIR/green; git push"
+    [ "$status" -eq 2 ]
+    run_from "$TEST_DIR/proj" "[ -d /nope ] && cd $TEST_DIR/green; git push"
+    [ "$status" -eq 2 ]
+}
+
+@test "pre-push-ci: chained cd steps are still followed" {
+    mk_red_project
+    mkdir -p "$TEST_DIR/proj/sub"
+    mk_green_project
+    run_from "$TEST_DIR/green" "cd $TEST_DIR/proj/sub && cd .. && git push"
+    [ "$status" -eq 2 ]
+    [[ "$output" != *"cannot tell"* ]]
+}
+
+@test "pre-push-ci: a cd inside a comment is not followed" {
+    mk_red_project; mk_green_project
+    run_from "$TEST_DIR/proj" "$(printf 'echo hi # note; cd %s\ngit push' "$TEST_DIR/green")"
+    [ "$status" -eq 2 ]
+}
+
+@test "pre-push-ci: cd .. after a symlink goes back the way the shell does" {
+    mk_red_project; mk_green_project
+    mkdir -p "$TEST_DIR/home"
+    mkdir -p "$TEST_DIR/phys/data/proj"
+    ln -s "$TEST_DIR/phys/data/proj" "$TEST_DIR/home/link"
+    mv "$TEST_DIR/proj" "$TEST_DIR/home/proj"
+    # logical: home/link/.. = home -> -C proj = home/proj (red)
+    run_from "$TEST_DIR/green" "cd $TEST_DIR/home/link && cd .. && git -C proj push"
+    [ "$status" -eq 2 ]
+}
+
+@test "pre-push-ci: prose naming '(git push' in a PR body does not trigger" {
+    mk_red_project
+    run_in "$TEST_DIR/proj" 'gh pr create --title t --body "the gate now follows (git push from a subdir)."'
+    [ "$status" -eq 0 ]
+}
+
+@test "pre-push-ci: one repository is checked once even when two pushes reach it" {
+    mk_green_project
+    git -C "$TEST_DIR/green" init -q
+    mkdir -p "$TEST_DIR/green/scripts"
+    run_from "$TEST_DIR/green" "cd scripts && git push origin a && cd .. && git push origin b"
+    [ "$status" -eq 0 ]
+    [ "$(grep -c GREEN-SUITE-RAN <<<"$output")" -eq 1 ]
 }
