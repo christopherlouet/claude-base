@@ -242,3 +242,110 @@ run_stderr_in() {
     [[ "$output" == *"BLOCKED"* ]]
     [[ "$output" == *"FAILED: Tests"* ]]
 }
+
+# --- The gate checks the repository being pushed ----------------------------
+# The gate used to run the local CI of the hook's own working directory (the
+# session's), whatever `cd X && git push` or `git -C X push` targeted: a push
+# from another repo was blocked by a red suite it did not touch, and a red
+# repo pushed that way went through because the session's dir was green.
+
+# run_from <dir> <command-string> [json-cwd] — the hook runs in <dir>; the
+# payload carries `.cwd` when given, as Claude Code's hook input does.
+run_from() {
+    local dir="$1" cmd="$2" cwd="${3:-}" json
+    if [ -n "$cwd" ]; then
+        json=$(jq -n --arg c "$cmd" --arg d "$cwd" '{tool_name:"Bash", cwd:$d, tool_input:{command:$c}}')
+    else
+        json=$(jq -n --arg c "$cmd" '{tool_name:"Bash", tool_input:{command:$c}}')
+    fi
+    printf '%s' "$json" > "$TEST_DIR/input.json"
+    run bash -c "cd '$dir' && bash '$HOOK' < '$TEST_DIR/input.json' 2>&1"
+}
+
+@test "pre-push-ci: cd into a red repo then push blocks, from a green dir" {
+    mk_red_project; mk_empty_project
+    run_from "$TEST_DIR/empty" "cd '$TEST_DIR/proj' && git push"
+    [ "$status" -eq 2 ]
+}
+
+@test "pre-push-ci: cd into a green repo then push passes, from a red dir" {
+    mk_red_project; mk_empty_project
+    run_from "$TEST_DIR/proj" "cd $TEST_DIR/empty && git push origin main"
+    [ "$status" -eq 0 ]
+}
+
+@test "pre-push-ci: git -C a red repo blocks, from a green dir" {
+    mk_red_project; mk_empty_project
+    run_from "$TEST_DIR/empty" "git -C $TEST_DIR/proj push"
+    [ "$status" -eq 2 ]
+}
+
+@test "pre-push-ci: git -C a green repo passes, from a red dir" {
+    mk_red_project; mk_empty_project
+    run_from "$TEST_DIR/proj" "git -C \"$TEST_DIR/empty\" push origin main"
+    [ "$status" -eq 0 ]
+}
+
+@test "pre-push-ci: a relative cd resolves against the session dir" {
+    mk_red_project
+    run_from "$TEST_DIR" "cd proj; git push"
+    [ "$status" -eq 2 ]
+}
+
+@test "pre-push-ci: cd and -C compose, in order" {
+    mk_red_project
+    mkdir -p "$TEST_DIR/proj/sub"
+    run_from "$TEST_DIR" "cd proj/sub && cd .. && git -C sub -C .. push"
+    [ "$status" -eq 2 ]
+}
+
+@test "pre-push-ci: a subshell cd still targets the pushed repo" {
+    mk_red_project; mk_empty_project
+    run_from "$TEST_DIR/empty" "(cd $TEST_DIR/proj && git push)"
+    [ "$status" -eq 2 ]
+}
+
+@test "pre-push-ci: the payload's cwd is the base, not the hook's own dir" {
+    mk_red_project; mk_empty_project
+    run_from "$TEST_DIR/empty" "git push" "$TEST_DIR/proj"
+    [ "$status" -eq 2 ]
+}
+
+@test "pre-push-ci: a target it cannot resolve is skipped, not checked in the wrong dir" {
+    mk_red_project
+    run_from "$TEST_DIR/proj" 'cd "$REPO" && git push'
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"cannot tell which repository"* ]]
+}
+
+@test "pre-push-ci: a cd to a missing dir is skipped, not checked in the wrong dir" {
+    mk_red_project
+    run_from "$TEST_DIR/proj" "cd $TEST_DIR/nope && git push"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"cannot tell which repository"* ]]
+}
+
+@test "pre-push-ci: a cd after the push does not move the target" {
+    mk_red_project; mk_empty_project
+    run_from "$TEST_DIR/proj" "git push && cd $TEST_DIR/empty"
+    [ "$status" -eq 2 ]
+}
+
+@test "pre-push-ci: a push alone in a subshell still triggers" {
+    mk_red_project
+    run_in "$TEST_DIR/proj" "(git push origin main)"
+    [ "$status" -eq 2 ]
+}
+
+# Self-application: on the real foundation, `cd <repo> && git push` from an
+# unrelated directory resolves to the repo itself, not to the session's dir.
+@test "pre-push-ci: the resolver finds the real foundation repo behind cd and -C" {
+    local repo
+    repo=$(cd "$BATS_TEST_DIRNAME/.." && pwd -P)
+    run bash -c ". '$BATS_TEST_DIRNAME/../scripts/hooks/_policy-triggers.sh'
+        git_push_target_dir 'cd $repo && git push origin main' '$TEST_DIR'
+        git_push_target_dir 'git -C $repo/scripts -C .. push' '$TEST_DIR'"
+    [ "$status" -eq 0 ]
+    [ "${lines[0]}" = "$repo" ]
+    [ "${lines[1]}" = "$repo" ]
+}

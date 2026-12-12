@@ -58,10 +58,85 @@ is_git_commit_command() {
 # after ; & | — a message or --grep payload merely NAMING "git push" is data.
 # Lead-ins cover wrapper words, `VAR=…` env assignments and sudo; git itself
 # may be path-prefixed (/usr/bin/git). Terminator accepts ;&| glued to push
-# (`git push;echo done`). Misses fail OPEN (real CI still gates the branch).
+# (`git push;echo done`), and a subshell's parentheses: `(cd x && git push)`
+# went through unchecked. Misses fail OPEN (real CI still gates the branch).
 is_git_push_command() {
-  grep -qE '(^|[;&|])[[:space:]]*((command|env|nohup|nice|sudo)[[:space:]]+|[A-Za-z_][A-Za-z0-9_]*=[^[:space:];&|]*[[:space:]]+)*([^[:space:];&|]*/)?git[[:space:]]+(-[^[:space:]]+[[:space:]]+([^-][^[:space:]]*[[:space:]]+)?)*push([[:space:]]|$|[;&|])' \
+  grep -qE '(^|[;&|(])[[:space:]]*((command|env|nohup|nice|sudo)[[:space:]]+|[A-Za-z_][A-Za-z0-9_]*=[^[:space:];&|]*[[:space:]]+)*([^[:space:];&|]*/)?git[[:space:]]+(-[^[:space:]]+[[:space:]]+([^-][^[:space:]]*[[:space:]]+)?)*push([[:space:]]|$|[;&|)])' \
     <<<"$(strip_msg_values "$1")"
+}
+
+# Prints the directory the first `git … push` of <cmd> runs in, starting from
+# <base>: every `cd`/`pushd DIR` before it and every `git -C DIR` apply in
+# order, and a `( … )` subshell's cd ends with it. Returns 1 when it cannot
+# tell — a variable or substitution, a quoted path with a space, `cd -`, a
+# missing dir, --git-dir/--work-tree, no push found. The caller must then NOT
+# fall back to <base>: checking the session's dir instead of the pushed repo
+# blocked a green push on someone else's red suite, and let a red one through.
+git_push_target_dir() {
+  local +x cmd="$1" dir="$2" seg t i n arg depth=0
+  local +x -a toks stack
+  cmd=$(strip_msg_values "$cmd")
+  cmd=${cmd//&&/$'\n'}; cmd=${cmd//||/$'\n'}
+  cmd=${cmd//;/$'\n'}; cmd=${cmd//|/$'\n'}; cmd=${cmd//&/$'\n'}
+  cmd=${cmd//(/$'\n'($'\n'}; cmd=${cmd//)/$'\n')$'\n'}
+  while IFS= read -r seg; do
+    read -r -a toks <<<"$seg" || true
+    n=${#toks[@]}
+    [ "$n" -gt 0 ] || continue
+    case "${toks[0]}" in
+      "(") stack[depth]=$dir; depth=$((depth + 1)); continue ;;
+      ")") if [ "$depth" -gt 0 ]; then depth=$((depth - 1)); dir=${stack[depth]}; fi; continue ;;
+    esac
+    i=0
+    while [ "$i" -lt "$n" ]; do
+      case "${toks[i]}" in
+        env|command|nohup|nice|sudo|time) i=$((i + 1)) ;;
+        [A-Za-z_]*=*) i=$((i + 1)) ;;
+        *) break ;;
+      esac
+    done
+    [ "$i" -lt "$n" ] || continue
+    t=${toks[i]}
+    if [ "$t" = cd ] || [ "$t" = pushd ]; then
+      arg=${toks[i + 1]:-\~}
+      [ "$arg" = "--" ] && arg=${toks[i + 2]:-\~}
+      dir=$(_ppt_resolve_dir "$dir" "$arg") || dir=""
+    elif [ "${t##*/}" = git ]; then
+      i=$((i + 1))
+      while [ "$i" -lt "$n" ]; do
+        case "${toks[i]}" in
+          push) [ -n "$dir" ] || return 1; printf '%s\n' "$dir"; return 0 ;;
+          -C) dir=$(_ppt_resolve_dir "$dir" "${toks[i + 1]:-}") || dir=""; i=$((i + 2)) ;;
+          -c) i=$((i + 2)) ;;
+          --git-dir*|--work-tree*) dir=""; i=$((i + 1)) ;;
+          -*) i=$((i + 1)) ;;
+          *) break ;;
+        esac
+      done
+    fi
+  done <<<"$cmd"
+  return 1
+}
+
+# _ppt_resolve_dir <base> <arg>: absolute physical path of <arg> from <base>,
+# or 1 if <arg> needs the shell to expand it or names no directory. An empty
+# <base> (already unknown) stays unknown unless <arg> is absolute.
+_ppt_resolve_dir() {
+  local +x base="$1" arg="$2" p
+  case "$arg" in
+    \'*\') arg=${arg#\'}; arg=${arg%\'} ;;
+    \"*\") arg=${arg#\"}; arg=${arg%\"}
+           case "$arg" in *[\$\`\\\"]*) return 1 ;; esac ;;
+  esac
+  case "$arg" in
+    ""|-|*[\'\"\$\`\\*?\[]*) return 1 ;;
+    \~) p=$HOME ;;
+    \~/*) p="$HOME/${arg#\~/}" ;;
+    \~*) return 1 ;;
+    /*) p=$arg ;;
+    *) [ -n "$base" ] || return 1; p="$base/$arg" ;;
+  esac
+  (cd -- "$p" 2>/dev/null && pwd -P)
 }
 
 # Trigger on the common deploy invocations. An earlier pattern required the

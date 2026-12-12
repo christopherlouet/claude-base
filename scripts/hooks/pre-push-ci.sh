@@ -20,12 +20,16 @@ set -u
 # Un-export every name this hook assigns: one the caller's shell exports
 # would carry the tool input into every program run here, and past 128 KB
 # each exec fails (E2BIG). tests/hooks-exported-names.bats derives the list.
-export -n CMD FAILED NODE_RUN NPM_PLACEHOLDER _dir n rc 2>/dev/null || true
+export -n CMD FAILED INPUT NODE_RUN NPM_PLACEHOLDER _base _dir _target n rc 2>/dev/null || true
 
 [ "${SKIP_PRE_PUSH_CI:-0}" = "1" ] && exit 0
 command -v jq >/dev/null 2>&1 || exit 0
 
-CMD=$(cat 2>/dev/null | jq -r '.tool_input.command // empty' 2>/dev/null || true)
+INPUT=$(cat 2>/dev/null || true)
+CMD=$(jq -r '.tool_input.command // empty' <<<"$INPUT" 2>/dev/null || true)
+# The session's directory as Claude Code reports it; the hook's own cwd is the
+# fallback. Only the base: the push may target another repo (below).
+_base=$(jq -r '.cwd // empty' <<<"$INPUT" 2>/dev/null || true)
 [ -z "$CMD" ] && exit 0
 
 # Trigger detection (incl. the message-value strip so a payload NAMING
@@ -61,6 +65,16 @@ else
   node_runtime_select() { NODE_RUN=(); return 0; }
 fi
 is_git_push_command "$CMD" || exit 0
+# Check the repository being PUSHED, not the session's directory: `cd X && git
+# push` and `git -C X push` push X. A core without the resolver (older copy)
+# keeps the old behaviour: the session's directory.
+declare -F git_push_target_dir >/dev/null 2>&1 \
+  || git_push_target_dir() { printf '%s\n' "$2"; }
+if ! _target=$(git_push_target_dir "$CMD" "${_base:-$PWD}"); then
+  echo >&2 "[pre-push-ci] cannot tell which repository this push runs in (a variable, a missing directory, a quoted path with a space...): checks skipped here, the real CI still gates the branch."
+  exit 0
+fi
+cd -- "$_target" 2>/dev/null || exit 0
 # Claude Code feeds a blocking hook's STDERR back and drops its stdout: all the
 # gate prints goes there, or a red push blocks with "No stderr output".
 exec 1>&2
