@@ -82,10 +82,12 @@ disallowedTools:
   - Edit
   - Write
   - NotebookEdit
-hooks:
+hooks:                    # only a hook that enforces something
   PreToolUse:
-    - matcher: ".*"
-      command: "echo 'Tool used'"
+    - matcher: "Bash"
+      hooks:
+        - type: command
+          command: "$CLAUDE_PROJECT_DIR/.claude/hooks/check-bash.sh"  # exits 2 to block
 skills:
   - qa-security           # Skills injected into the agent
 ---

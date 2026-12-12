@@ -128,7 +128,7 @@ hooks:
     - matcher: "Bash"
       hooks:
         - type: command
-          command: "echo validation"
+          command: "$CLAUDE_PROJECT_DIR/.claude/hooks/check-bash.sh"  # exits 2 to block
 ---
 ```
 
