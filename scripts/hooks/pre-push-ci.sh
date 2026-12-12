@@ -20,7 +20,7 @@ set -u
 # Un-export every name this hook assigns: one the caller's shell exports
 # would carry the tool input into every program run here, and past 128 KB
 # each exec fails (E2BIG). tests/hooks-exported-names.bats derives the list.
-export -n CMD FAILED INPUT NODE_RUN NPM_PLACEHOLDER _base _dir _target n rc 2>/dev/null || true
+export -n CMD FAILED INPUT NODE_RUN NPM_PLACEHOLDER _base _dir _target _targets _top n rc 2>/dev/null || true
 
 [ "${SKIP_PRE_PUSH_CI:-0}" = "1" ] && exit 0
 command -v jq >/dev/null 2>&1 || exit 0
@@ -65,23 +65,23 @@ else
   node_runtime_select() { NODE_RUN=(); return 0; }
 fi
 is_git_push_command "$CMD" || exit 0
-# Check the repository being PUSHED, not the session's directory: `cd X && git
-# push` and `git -C X push` push X. A core without the resolver (older copy)
-# keeps the old behaviour: the session's directory.
+# Check the repositories being PUSHED, not the session's directory: `cd X &&
+# git push` and `git -C X push` push X, from the repository's top level. When
+# the resolver cannot tell, or a core without it (older copy) is installed,
+# the gate keeps its old behaviour: the session's directory.
 declare -F git_push_target_dir >/dev/null 2>&1 \
-  || git_push_target_dir() { printf '%s\n' "$2"; }
-if ! _target=$(git_push_target_dir "$CMD" "${_base:-$PWD}"); then
-  echo >&2 "[pre-push-ci] cannot tell which repository this push runs in (a variable, a missing directory, a quoted path with a space...): checks skipped here, the real CI still gates the branch."
-  exit 0
+  || git_push_target_dir() { return 1; }
+if ! _targets=$(git_push_target_dir "$CMD" "${_base:-$PWD}"); then
+  echo >&2 "[pre-push-ci] cannot tell which repository this push runs in (a variable, a heredoc, popd, a quoted path with a space...): checking the session's directory, as before."
+  _targets=${_base:-$PWD}
 fi
-cd -- "$_target" 2>/dev/null || exit 0
 # Claude Code feeds a blocking hook's STDERR back and drops its stdout: all the
 # gate prints goes there, or a red push blocks with "No stderr output".
 exec 1>&2
 gate_budget_init
 
-echo "=== Pre-push CI check ==="
-FAILED=0
+run_local_ci() {
+echo "=== Pre-push CI check: $PWD ==="
 
 # `npm init -y` writes a test script that ALWAYS exits 1 — no npm suite, not a
 # red one: running it refused every push of a fresh project. It means "no NPM
@@ -151,6 +151,16 @@ elif [ -f go.mod ]; then
   rc=$?; gate_block_if_timed_out "$rc" "pre-push-ci"
   [ "$rc" -ne 0 ] && FAILED=1
 fi
+}
+
+FAILED=0
+# fd 3, not stdin: a test suite reading stdin would eat the target list.
+while IFS= read -r _target <&3; do
+  [ -n "$_target" ] || continue
+  _top=$(git -C "$_target" rev-parse --show-toplevel 2>/dev/null) || _top=$_target
+  cd -- "$_top" 2>/dev/null || continue
+  run_local_ci
+done 3<<<"$_targets"
 
 if [ "$FAILED" -ne 0 ]; then
   echo "BLOCKED: Local CI failed. Fix before pushing. (Bypass: set SKIP_PRE_PUSH_CI=1 in the environment Claude Code runs in; a prefix on the command does not reach this hook.)"

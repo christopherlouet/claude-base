@@ -249,6 +249,16 @@ run_stderr_in() {
 # from another repo was blocked by a red suite it did not touch, and a red
 # repo pushed that way went through because the session's dir was green.
 
+# A Node project whose suite passes: "passes" then means checked AND green,
+# not "checked nothing" (an empty dir passes whatever the gate does).
+mk_green_project() {
+    mkdir -p "$TEST_DIR/green"
+    cat > "$TEST_DIR/green/package.json" <<'JSON'
+{ "name": "green", "version": "1.0.0",
+  "scripts": { "test": "echo GREEN-SUITE-RAN" } }
+JSON
+}
+
 # run_from <dir> <command-string> [json-cwd] — the hook runs in <dir>; the
 # payload carries `.cwd` when given, as Claude Code's hook input does.
 run_from() {
@@ -269,9 +279,11 @@ run_from() {
 }
 
 @test "pre-push-ci: cd into a green repo then push passes, from a red dir" {
-    mk_red_project; mk_empty_project
-    run_from "$TEST_DIR/proj" "cd $TEST_DIR/empty && git push origin main"
+    mk_red_project; mk_green_project
+    run_from "$TEST_DIR/proj" "cd $TEST_DIR/green && git push origin main"
     [ "$status" -eq 0 ]
+    [[ "$output" == *"GREEN-SUITE-RAN"* ]]
+    [[ "$output" != *"cannot tell"* ]]
 }
 
 @test "pre-push-ci: git -C a red repo blocks, from a green dir" {
@@ -281,9 +293,11 @@ run_from() {
 }
 
 @test "pre-push-ci: git -C a green repo passes, from a red dir" {
-    mk_red_project; mk_empty_project
-    run_from "$TEST_DIR/proj" "git -C \"$TEST_DIR/empty\" push origin main"
+    mk_red_project; mk_green_project
+    run_from "$TEST_DIR/proj" "git -C \"$TEST_DIR/green\" push origin main"
     [ "$status" -eq 0 ]
+    [[ "$output" == *"GREEN-SUITE-RAN"* ]]
+    [[ "$output" != *"cannot tell"* ]]
 }
 
 @test "pre-push-ci: a relative cd resolves against the session dir" {
@@ -311,18 +325,84 @@ run_from() {
     [ "$status" -eq 2 ]
 }
 
-@test "pre-push-ci: a target it cannot resolve is skipped, not checked in the wrong dir" {
+# A target it cannot resolve keeps the old behaviour (the session's dir) and
+# says so: skipping instead let a red push through that main's gate blocked.
+@test "pre-push-ci: an unresolvable target falls back to the session dir, and says so" {
     mk_red_project
     run_from "$TEST_DIR/proj" 'cd "$REPO" && git push'
-    [ "$status" -eq 0 ]
+    [ "$status" -eq 2 ]
     [[ "$output" == *"cannot tell which repository"* ]]
 }
 
-@test "pre-push-ci: a cd to a missing dir is skipped, not checked in the wrong dir" {
+@test "pre-push-ci: a cd to a missing dir falls back to the session dir" {
     mk_red_project
     run_from "$TEST_DIR/proj" "cd $TEST_DIR/nope && git push"
-    [ "$status" -eq 0 ]
+    [ "$status" -eq 2 ]
     [[ "$output" == *"cannot tell which repository"* ]]
+}
+
+@test "pre-push-ci: a brace group or builtin cd still moves the target" {
+    mk_red_project; mk_green_project
+    run_from "$TEST_DIR/green" "{ cd $TEST_DIR/proj && git push; }"
+    [ "$status" -eq 2 ]
+    run_from "$TEST_DIR/green" "builtin cd $TEST_DIR/proj && git push"
+    [ "$status" -eq 2 ]
+}
+
+@test "pre-push-ci: popd is not guessed: the push stays gated" {
+    mk_red_project; mk_green_project
+    run_from "$TEST_DIR/proj" "pushd $TEST_DIR/green; popd; git push"
+    [ "$status" -eq 2 ]
+}
+
+@test "pre-push-ci: GIT_DIR on the push makes the target unknown" {
+    mk_red_project; mk_green_project
+    run_from "$TEST_DIR/proj" "GIT_DIR=$TEST_DIR/green/.git git push"
+    [[ "$output" == *"cannot tell which repository"* ]]
+}
+
+@test "pre-push-ci: every pushed repository is checked, not only the first" {
+    mk_red_project; mk_green_project
+    run_from "$TEST_DIR/green" "git -C $TEST_DIR/green push && git -C $TEST_DIR/proj push"
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"GREEN-SUITE-RAN"* ]]
+}
+
+@test "pre-push-ci: a push from a subdirectory checks the repository's top level" {
+    mk_red_project; mk_green_project
+    git -C "$TEST_DIR/proj" init -q
+    mkdir -p "$TEST_DIR/proj/scripts"
+    run_from "$TEST_DIR/green" "cd $TEST_DIR/proj/scripts && git push"
+    [ "$status" -eq 2 ]
+}
+
+@test "pre-push-ci: a quoted parenthesis is not taken for a subshell" {
+    mk_red_project; mk_green_project
+    run_from "$TEST_DIR/proj" "(cd $TEST_DIR/green; echo \"(\") && git push"
+    [ "$status" -eq 2 ]
+}
+
+@test "pre-push-ci: a cd in a heredoc, a pipeline or the background does not move the push" {
+    mk_red_project; mk_green_project
+    run_from "$TEST_DIR/proj" "$(printf 'cat <<EOF\ncd %s\nEOF\ngit push' "$TEST_DIR/green")"
+    [ "$status" -eq 2 ]
+    run_from "$TEST_DIR/proj" "cd $TEST_DIR/green | git push"
+    [ "$status" -eq 2 ]
+    run_from "$TEST_DIR/proj" "cd $TEST_DIR/green & git push"
+    [ "$status" -eq 2 ]
+}
+
+@test "pre-push-ci: git -C on an earlier git does not move a later push" {
+    mk_red_project; mk_green_project
+    run_from "$TEST_DIR/proj" "git -C $TEST_DIR/green status && git push"
+    [ "$status" -eq 2 ]
+}
+
+@test "pre-push-ci: git options taking a value do not hide the push" {
+    mk_red_project
+    run_from "$TEST_DIR/proj" "git --namespace foo push"
+    [ "$status" -eq 2 ]
+    [[ "$output" != *"cannot tell"* ]]
 }
 
 @test "pre-push-ci: a cd after the push does not move the target" {
