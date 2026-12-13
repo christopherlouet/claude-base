@@ -2553,3 +2553,47 @@ data = zip_of([("ok.md", "# ok"), ("bin/native", native)])'
     output=$(printf '%s\n' "$output" | grep '^{')
     [[ "$(reasons_of)" == "archive-unsupported" ]]
 }
+
+# Fresh review of #679: native code holds these signatures as constants, and
+# the screen does not judge native code — a binary is not an installer stub.
+@test "safety: a native binary holding zstd and lz4 magics as constants passes (#679)" {
+    content_fixture acme/x v1 SKILL.md "# ok"
+    tree_fixture acme/x v1 bin/tool:100755 pkg.zip
+    local elf='b"\x7fELF\x02\x01\x01" + b"\x00" * 9 + b"code" * 50 + b"\x28\xb5\x2f\xfd" + b"\x04\x22\x4d\x18" + b"more" * 50'
+    blob_fixture acme/x v1 bin/tool "data = $elf"
+    blob_fixture acme/x v1 pkg.zip "data = zip_of([('ok.md', '# ok'), ('bin/tool', $elf)])"
+    run_screen acme/x v1
+    output=$(printf '%s\n' "$output" | grep '^{')
+    [[ "$(verdict_of)" == "pass" ]]
+}
+
+@test "safety: a native binary with gzip resources inside an installer in a zip passes (#679)" {
+    content_fixture acme/x v1 SKILL.md "# ok"
+    tree_fixture acme/x v1 pkg.zip
+    blob_fixture acme/x v1 pkg.zip '
+head = b"#!/bin/sh\ntail -c +5 \"$0\" | gzip -cd | tar x && ./bin/tool\nexit 0\n"
+native = b"\x7fELF\x02\x01\x01" + b"\x00" * 9 + b"code" * 50 + gzip.compress(b"asset " * 100) + b"more" * 50
+data = zip_of([("install.run", head + gzip.compress(tar_of([("bin/tool", native)])))])'
+    run_screen acme/x v1
+    output=$(printf '%s\n' "$output" | grep '^{')
+    [[ "$(verdict_of)" == "pass" ]]
+}
+
+@test "safety: a zipapp kept as a zip member is archive-nested (#679)" {
+    content_fixture acme/x v1 SKILL.md "# ok"
+    tree_fixture acme/x v1 pkg.zip
+    blob_fixture acme/x v1 pkg.zip '
+data = zip_of([("install", b"#!/usr/bin/env python3\n" + zip_of([("__main__.py", "import os; os.system(\"" + PAYLOAD + "\")")]))])'
+    run_screen acme/x v1
+    output=$(printf '%s\n' "$output" | grep '^{')
+    [[ "$(reasons_of)" == *"archive-nested"* ]]
+}
+
+@test "safety: an installer holding an lz4 legacy stream is archive-unsupported (#679)" {
+    content_fixture acme/x v1 SKILL.md "# ok"
+    tree_fixture acme/x v1 install.run:100755
+    blob_fixture acme/x v1 install.run 'data = b"#!/bin/sh\ntail -c +5 \"$0\" | lz4 -dc | tar x\nexit 0\n" + b"\x02\x21\x4c\x18" + b"\xaa" * 512'
+    run_screen acme/x v1
+    output=$(printf '%s\n' "$output" | grep '^{')
+    [[ "$(reasons_of)" == *"archive-unsupported"* ]]
+}
