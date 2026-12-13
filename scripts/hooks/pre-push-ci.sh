@@ -61,6 +61,16 @@ else
   node_runtime_select() { NODE_RUN=(); return 0; }
 fi
 is_git_push_command "$CMD" || exit 0
+# A push that may leave from another directory (`cd OTHER && git push`, `git
+# -C OTHER push`) is not checked here: the session's suite says nothing about
+# OTHER, and running OTHER's suite would run code the command chose, before
+# the user approves it. OTHER's own hooks and CI check it. An older core
+# without the helper keeps the old behaviour.
+if declare -F git_push_moves_dir >/dev/null 2>&1 \
+   && git_push_moves_dir "$CMD" "$PWD"; then
+  echo >&2 "[pre-push-ci] this push may run in another directory (cd, pushd, git -C...): its CI is not run here; that repository's own hooks and CI check it."
+  exit 0
+fi
 # Claude Code feeds a blocking hook's STDERR back and drops its stdout: all the
 # gate prints goes there, or a red push blocks with "No stderr output".
 exec 1>&2

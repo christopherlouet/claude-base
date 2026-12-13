@@ -64,6 +64,92 @@ is_git_push_command() {
     <<<"$(strip_msg_values "$1")"
 }
 
+# _ppt_is_base <word> <dir>: 0 when the cd/-C argument <word> names <dir>
+# itself: `.`, `./`, `$PWD`, or <dir>'s absolute path (quoted, with a trailing
+# slash, or through a symlink). Any other relative name is not <dir>: the
+# shell's cd may take it from CDPATH.
+_ppt_is_base() {
+  local +x a=$1
+  case "$a" in \'*\') a=${a#\'}; a=${a%\'} ;; \"*\") a=${a#\"}; a=${a%\"} ;; esac
+  case "$a" in .|./|'$PWD'|'${PWD}') return 0 ;; esac
+  case "$a" in ""|*[\'\"\$\`\\*?\[~]*) return 1 ;; /*) ;; *) return 1 ;; esac
+  [ "$(cd -P -- "$a" 2>/dev/null && pwd -P)" = "$2" ]
+}
+
+# git_push_moves_dir <cmd> <dir>: 0 when a `git push` of <cmd> may leave from
+# another directory than <dir>. Read step by step, by words, not as a shell
+# would: heredoc bodies and message values are dropped; a cd/pushd/popd counts
+# only as a step's first word, before the push, and a later cd back to <dir>
+# cancels it; -C, --git-dir and --work-tree count only on the pushing git;
+# GIT_DIR / GIT_WORK_TREE anywhere. Guessing WHERE a shell lands was wrong in a
+# new way at every review, so this only answers "may it leave". A false "yes"
+# only skips a local check the real CI still makes; a miss keeps the old
+# behaviour (<dir> is checked).
+# A heredoc operator and its delimiter word (`<<EOF`, `<<-'END-X'`, `<<\EOF`);
+# not `<<<`, nor an arithmetic shift (`1<<2`).
+_PPT_HEREDOC='(^|[^<])<<(-?)[[:space:]]*([^[:space:];&|<>()0-9][^[:space:];&|<>()]*)'
+git_push_moves_dir() {
+  local +x line delim="" dash="" body="" cmd w base want="" skip=0 pos=1 moved=0 ingit=0 gitmove=0
+  local +x -a words
+  base=$(cd -P -- "$2" 2>/dev/null && pwd -P) || return 0
+  while IFS= read -r line; do
+    if [ -n "$delim" ]; then
+      # Only `<<-` strips the leading tabs of the closing line.
+      [ -n "$dash" ] && line=${line#"${line%%[!$'\t']*}"}
+      [ "$line" = "$delim" ] && delim=""
+      continue
+    fi
+    body+="$line"$'\n'
+    # On the message-stripped line: `-m 'a <<EOF example'` opens nothing.
+    case "$line" in *'<<'*) ;; *) continue ;; esac
+    if [[ "$(strip_msg_values "$line")" =~ $_PPT_HEREDOC ]]; then
+      dash=${BASH_REMATCH[2]}; delim=${BASH_REMATCH[3]}
+      delim=${delim//[\'\"\\]/}
+    fi
+  done <<<"$1"
+  cmd=$(strip_msg_values "$body")
+  case "$cmd" in *GIT_DIR=*|*GIT_WORK_TREE=*) return 0 ;; esac
+  cmd=${cmd//$'\n'/ ; }; cmd=${cmd//[;&|()\{\}]/ ; }
+  read -r -d '' -a words <<<"$cmd" || true
+  for w in ${words[@]+"${words[@]}"}; do
+    if [ "$skip" = 1 ]; then skip=0; continue; fi
+    if [ -n "$want" ] && [ "$w" != ";" ]; then
+      [ "$w" = -- ] && continue
+      if [ "$want" = dir ]; then
+        if _ppt_is_base "$w" "$base"; then moved=0; else moved=1; fi
+      else
+        _ppt_is_base "$w" "$base" || gitmove=1
+      fi
+      want=""; continue
+    fi
+    # A bare cd (`cd; git push`) goes HOME.
+    [ "$want" = dir ] && moved=1
+    want=""
+    if [ "$w" = ";" ]; then pos=1; ingit=0; continue; fi
+    if [ "$ingit" = 1 ]; then
+      case "$w" in
+        -C) want=C ;;
+        --git-dir|--work-tree) gitmove=1; skip=1 ;;
+        --git-dir=*|--work-tree=*) gitmove=1 ;;
+        -c|--namespace|--config-env) skip=1 ;;
+        -*) ;;
+        push) if [ "$moved" = 1 ] || [ "$gitmove" = 1 ]; then return 0; fi; ingit=0 ;;
+        *) ingit=0 ;;
+      esac
+      continue
+    fi
+    [ "$pos" = 1 ] || continue
+    case "$w" in
+      sudo|env|command|nohup|nice|time|then|do|else|!|[A-Za-z_]*=*) ;;
+      cd|pushd) want=dir; pos=0 ;;
+      popd) moved=1; pos=0 ;;
+      git|*/git) ingit=1; gitmove=0; pos=0 ;;
+      *) pos=0 ;;
+    esac
+  done
+  return 1
+}
+
 # Trigger on the common deploy invocations. An earlier pattern required the
 # word "deploy" TWICE (or a literal deploy.sh), so it was INERT on `npm run
 # deploy`, `vercel deploy`, `make deploy`, … — the gate silently never ran.
