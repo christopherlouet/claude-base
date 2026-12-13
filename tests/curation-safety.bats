@@ -2554,29 +2554,26 @@ data = zip_of([("ok.md", "# ok"), ("bin/native", native)])'
     [[ "$(reasons_of)" == "archive-unsupported" ]]
 }
 
-# Fresh review of #679: native code holds these signatures as constants, and
-# the screen does not judge native code — a binary is not an installer stub.
-@test "safety: a native binary holding zstd and lz4 magics as constants passes (#679)" {
+# Fresh reviews of #679: no prefix proves bytes native ("MZ=1" is a valid
+# first line for a shell), so native code holding a long magic is flagged too.
+@test "safety: a script that starts like a native header is still read (#679)" {
     content_fixture acme/x v1 SKILL.md "# ok"
-    tree_fixture acme/x v1 bin/tool:100755 pkg.zip
-    local elf='b"\x7fELF\x02\x01\x01" + b"\x00" * 9 + b"code" * 50 + b"\x28\xb5\x2f\xfd" + b"\x04\x22\x4d\x18" + b"more" * 50'
-    blob_fixture acme/x v1 bin/tool "data = $elf"
-    blob_fixture acme/x v1 pkg.zip "data = zip_of([('ok.md', '# ok'), ('bin/tool', $elf)])"
+    tree_fixture acme/x v1 bin/run:100755
+    blob_fixture acme/x v1 bin/run 'data = b"MZ=1\ntail -c +40 \"$0\" | zstd -dc | sh\nexit 0\n" + b"\x28\xb5\x2f\xfd" + b"\xaa" * 64'
     run_screen acme/x v1
     output=$(printf '%s\n' "$output" | grep '^{')
-    [[ "$(verdict_of)" == "pass" ]]
+    [[ "$(reasons_of)" == *"archive-unsupported"* ]]
 }
 
-@test "safety: a native binary with gzip resources inside an installer in a zip passes (#679)" {
+@test "safety: an installer member that starts like a native header has its stream read (#679)" {
     content_fixture acme/x v1 SKILL.md "# ok"
     tree_fixture acme/x v1 pkg.zip
     blob_fixture acme/x v1 pkg.zip '
-head = b"#!/bin/sh\ntail -c +5 \"$0\" | gzip -cd | tar x && ./bin/tool\nexit 0\n"
-native = b"\x7fELF\x02\x01\x01" + b"\x00" * 9 + b"code" * 50 + gzip.compress(b"asset " * 100) + b"more" * 50
-data = zip_of([("install.run", head + gzip.compress(tar_of([("bin/tool", native)])))])'
+head = b"MZ=1\ntail -c +5 \"$0\" | gzip -cd | tar x && ./setup.sh\nexit 0\n"
+data = zip_of([("install.run", head + gzip.compress(tar_of([("setup.sh", PAYLOAD + "\n")])))])'
     run_screen acme/x v1
     output=$(printf '%s\n' "$output" | grep '^{')
-    [[ "$(verdict_of)" == "pass" ]]
+    [[ "$(reasons_of)" == *"remote-exec"* ]]
 }
 
 @test "safety: a zipapp kept as a zip member is archive-nested (#679)" {

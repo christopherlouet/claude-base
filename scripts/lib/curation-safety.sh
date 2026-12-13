@@ -36,8 +36,8 @@
 # an installer more than one archive deep (flagged archive-nested, not read);
 # an archive in a non-exec file whose name is not an archive's, unpacked by a
 # script; .Z or raw lzma bytes anywhere but where a file or member starts, and
-# raw lzma with non-default properties or a dictionary under 64 KiB; any
-# stream inside native code. A stream the standard library cannot open —
+# raw lzma with non-default properties or a dictionary under 64 KiB; a raw
+# zlib or brotli stream behind a stub. A stream the standard library cannot open —
 # zstd, lz4, lzip, lzop, .Z, raw lzma — is flagged archive-unsupported, not
 # read: #679.)
 #
@@ -658,14 +658,11 @@ STREAMS = ((re.compile(rb"\x1f\x8b\x08"), "gzip"),
 # read. A long signature (zstd, lz4 and its legacy frame, lzip, lzop) counts
 # anywhere; a short one (.Z, raw lzma with the default lc/lp/pb and a
 # dictionary of 64 KiB or more) only where the bytes start — inside
-# compressed data it turns up by chance. Native code (ELF, Mach-O, PE, a
-# class file) is not judged: it holds these magics as constants (docker,
-# busybox), and its own code could unpack anything.
+# compressed data it turns up by chance. Native code that holds a long
+# magic as a constant (docker, busybox) is flagged too: no prefix proves bytes
+# native (a script may start "MZ=1"), and a flag only routes to review.
 OPAQUE = re.compile(rb"\x28\xb5\x2f\xfd|\x04\x22\x4d\x18|\x02\x21\x4c\x18|LZIP\x01|\x89LZO\x00\r\n\x1a\n")
-NATIVE = (b"\x7fELF", b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe",
-          b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"MZ")
 def opaque(d):
-    if d.startswith(NATIVE): return False
     return bool(OPAQUE.search(d)) or d[:2] == b"\x1f\x9d" or d[:3] == b"\x5d\x00\x00"
 MAX_SIGNATURES, CHUNK = 4096, 65536
 # got: something was really read (a member, a non-empty stream). damaged: a
@@ -700,7 +697,7 @@ def take(member, data, raw=False):
     with open(os.path.join(out, idx), "wb") as f:
         f.write(data.replace(b"\x00", b""))
     print("M\t%s\t%s" % (idx, re.sub(r"[\x00-\x1f\x7f]", "?", member)))
-    if raw or data.startswith(NATIVE): return
+    if raw: return
     # A member may itself be an installer (#679): its streams are read like
     # those of a script in the tree, one level down. Deeper, a stream that
     # yields bytes is archive-nested, not read; so is a zip behind a stub (a
