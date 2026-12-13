@@ -562,11 +562,11 @@ _curation_toml_text_is_config() {
 # What counts as an archive, by name (jq/ERE, matched case-insensitively): zip
 # containers under their many names (a .skill is a zip, so are .jar, .whl, .egg,
 # .pyz, .nupkg, .apk, .crx…), tar and its compressions, single compressed files,
-# and the formats the reader cannot open (.zst, .7z, .rar — flagged, not
-# skipped). An archive under any other name is caught by its bytes when it is
+# and the formats the reader cannot open (.zst, .lz4, .lz, .lzma, .Z, .lzo,
+# .7z, .rar — flagged, not skipped). An archive under any other name is caught by its bytes when it is
 # in the surface for another reason (a script, an exec-bit file: see the scan
 # loop); a non-exec file of an unknown name is not in the surface at all.
-_CURATION_ARCHIVE_RE='\.(zip|skill|jar|war|ear|aar|apk|ipa|egg|whl|pyz|pyzw|nupkg|vsix|xpi|crx|tar|tgz|tbz2?|txz|gz|bz2|xz|zst|7z|rar)$'
+_CURATION_ARCHIVE_RE='\.(zip|skill|jar|war|ear|aar|apk|ipa|egg|whl|pyz|pyzw|nupkg|vsix|xpi|crx|tar|tgz|tbz2?|txz|gz|bz2|xz|zst|tzst|lz4|lz|tlz|lzma|z|lzo|7z|rar)$'
 
 # The byte sequences that start an archive or compressed stream INSIDE a file
 # the shell already read as text (NUL bytes dropped): a zip local header or end
@@ -669,6 +669,7 @@ MAX_SIGNATURES, CHUNK = 4096, 65536
 # member or stream failed part-way. Damage is archive-corrupt — unless, in
 # embedded mode, nothing at all was read: then the bytes were never an archive.
 reasons = set()
+TOP = b""
 state = {"n": 0, "bytes": 0, "raw": 0, "stop": False, "got": False, "damaged": False,
          "opaque": False, "depth": 0}
 
@@ -704,7 +705,9 @@ def take(member, data, raw=False):
     # zipapp) at any depth.
     if b"PK\x05\x06" in data and zipfile.is_zipfile(io.BytesIO(data)):
         reasons.add("archive-nested")
-    elif state["depth"] == 0:
+    elif state["depth"] == 0 and not (any(rx.search(data) for rx, _ in STREAMS) and TOP.find(data) >= 0):
+        # (Bytes the container holds as they are — a plain tar, a stored zip
+        # member — are read by the outer pass already: not twice.)
         state["depth"] = 1
         try:
             read_streams(data, False, member)
@@ -799,6 +802,7 @@ rc = 0
 try:
     with open(blob, "rb") as f:
         data = f.read()
+    TOP = data
     if opaque(data):
         reasons.add("archive-unsupported"); state["opaque"] = True
     # Each reading on its own: one that fails (a tar.gz with trailing bytes
@@ -830,7 +834,7 @@ try:
         else:
             reasons.add("archive-corrupt")
     elif not read and not state["got"] and not state["opaque"]:
-        if re.search(r"\.(zst|7z|rar)$", name, re.I):
+        if re.search(r"\.(zst|tzst|lz4|lz|tlz|lzma|z|lzo|7z|rar)$", name, re.I):
             reasons.add("archive-unsupported")
         else:
             rc = 3

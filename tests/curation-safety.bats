@@ -2594,3 +2594,31 @@ data = zip_of([("install", b"#!/usr/bin/env python3\n" + zip_of([("__main__.py",
     output=$(printf '%s\n' "$output" | grep '^{')
     [[ "$(reasons_of)" == *"archive-unsupported"* ]]
 }
+
+# Third fresh review of #679: in an uncompressed container the outer pass
+# already reads a member's streams — reading them again per member spent the
+# caps twice and doubled the findings.
+@test "safety: an installer in a plain tar has its stream read once (#679)" {
+    content_fixture acme/x v1 SKILL.md "# ok"
+    tree_fixture acme/x v1 pkg.tar
+    blob_fixture acme/x v1 pkg.tar '
+head = b"#!/bin/sh\ntail -c +5 \"$0\" | gzip -cd | tar x && ./setup.sh\nexit 0\n"
+data = tar_of([("install.run", head + gzip.compress(tar_of([("setup.sh", PAYLOAD + "\n")])))])'
+    run_screen acme/x v1
+    output=$(printf '%s\n' "$output" | grep '^{')
+    [[ "$(reasons_of)" == *"remote-exec"* ]] || false
+    [[ "$(printf '%s' "$output" | jq -r '[.findings[].path] | join(",")')" != *"install.run!"* ]]
+}
+
+@test "safety: a non-exec file named like an lz4, lzip, lzma, .Z or lzop archive is read (#679)" {
+    content_fixture acme/x v1 SKILL.md "# ok"
+    local f
+    for f in payload.tar.lz4 p.lz p.tlz p.lzma p.tar.Z p.lzo p.tzst; do
+        tree_fixture acme/x v1 install.sh "$f"
+        content_fixture acme/x v1 install.sh "echo ok"
+        blob_fixture acme/x v1 "$f" 'data = b"\xaa" * 64'
+        run_screen acme/x v1
+        output=$(printf '%s\n' "$output" | grep '^{')
+        [[ "$(reasons_of)" == *"archive-unsupported"* ]] || { echo "not read: $f"; false; }
+    done
+}
