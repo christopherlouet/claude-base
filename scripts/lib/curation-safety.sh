@@ -33,9 +33,13 @@
 # manifest pointing its hooks at a custom-named file are not caught — see
 # _SAFETY_PATTERNS. A flag only ever routes to review. Archives, likewise not
 # caught: a payload encoded as text (base64, uuencode) and decoded at run time;
-# a stream in a format the standard library cannot open (zstd, lz4, lzip, .Z,
-# raw lzma); an installer kept as a member of another archive; an archive in a
-# non-exec file whose name is not an archive's, unpacked by a script.)
+# an installer more than one archive deep (flagged archive-nested, not read);
+# an archive in a non-exec file whose name is not an archive's, unpacked by a
+# script; .Z or raw lzma bytes anywhere but where a file or member starts, and
+# raw lzma with non-default properties or a dictionary under 64 KiB; a raw
+# zlib or brotli stream behind a stub. A stream the standard library cannot open —
+# zstd, lz4, lzip, lzop, .Z, raw lzma — is flagged archive-unsupported, not
+# read: #679.)
 #
 # Fail-safe (EF-012): anything that cannot be confirmed safe is FLAGGED, never
 # silently passed. Reasons: content-unfetchable (no doc), doc-unreadable (the doc
@@ -74,7 +78,8 @@
 # parse, or is encrypted), archive-nested (an archive inside one, not unpacked),
 # archive-over-cap (more members or bytes than the caps, or a body over the
 # 1 MB GitHub serves), archive-unsupported (a format the screen cannot read,
-# e.g. .7z, or a member that is a link or a device). All but the first are
+# e.g. .7z or a zstd stream anywhere in the bytes, or a member that is a link
+# or a device). All but the first are
 # properties of the archive, recorded like a finding.
 #
 # Nothing on the verdict path travels through a here-string: bash serves one
@@ -557,18 +562,20 @@ _curation_toml_text_is_config() {
 # What counts as an archive, by name (jq/ERE, matched case-insensitively): zip
 # containers under their many names (a .skill is a zip, so are .jar, .whl, .egg,
 # .pyz, .nupkg, .apk, .crx…), tar and its compressions, single compressed files,
-# and the formats the reader cannot open (.zst, .7z, .rar — flagged, not
-# skipped). An archive under any other name is caught by its bytes when it is
+# and the formats the reader cannot open (.zst, .lz4, .lz, .lzma, .Z, .lzo,
+# .7z, .rar — flagged, not skipped). An archive under any other name is caught by its bytes when it is
 # in the surface for another reason (a script, an exec-bit file: see the scan
 # loop); a non-exec file of an unknown name is not in the surface at all.
-_CURATION_ARCHIVE_RE='\.(zip|skill|jar|war|ear|aar|apk|ipa|egg|whl|pyz|pyzw|nupkg|vsix|xpi|crx|tar|tgz|tbz2?|txz|gz|bz2|xz|zst|7z|rar)$'
+_CURATION_ARCHIVE_RE='\.(zip|skill|jar|war|ear|aar|apk|ipa|egg|whl|pyz|pyzw|nupkg|vsix|xpi|crx|tar|tgz|tbz2?|txz|gz|bz2|xz|zst|tzst|lz4|lz|tlz|lzma|z|lzo|7z|rar)$'
 
 # The byte sequences that start an archive or compressed stream INSIDE a file
 # the shell already read as text (NUL bytes dropped): a zip local header or end
 # record, a deflated gzip header, a bzip2 block, an xz header. One found
 # anywhere sends the file to the archive reader — a zipapp behind a shebang or
 # a makeself installer is a script whose payload the text scan cannot see.
-_CURATION_EMBEDDED_RE="PK$(printf '\003\004')|PK$(printf '\005\006')|$(printf '\037\213\010')|BZh[1-9]1AY&SY|$(printf '\375')7zXZ"
+# zstd, lz4 (and its legacy frame), lzip and lzop go too, to be flagged there (#679); lzop's
+# signature is cut before its newline: grep reads a newline as a second pattern.
+_CURATION_EMBEDDED_RE="PK$(printf '\003\004')|PK$(printf '\005\006')|$(printf '\037\213\010')|BZh[1-9]1AY&SY|$(printf '\375')7zXZ|[(]$(printf '\265')/$(printf '\375')|$(printf '\004')\"M$(printf '\030')|$(printf '\002')!L$(printf '\030')|LZIP$(printf '\001')|$(printf '\211')LZO$(printf '\r')"
 
 # _curation_fetch_raw <repo> <ref> <path> <dest> — write the file's BYTES to
 # <dest> (an archive cannot ride a shell variable: it holds NUL bytes).
@@ -606,7 +613,9 @@ _curation_fetch_raw() {
 # gzip -dc keeps it, and is archive-corrupt — so is a zip member that fails its
 # CRC (its bytes are kept, the next members still read) and a zip entry whose
 # offset holds no local header (an entry can lie about where it starts).
-# A nested archive is reported, not unpacked;
+# A member's own streams are read the same way, one level down (an installer
+# kept in a zip), damage there not counted; deeper, a stream that yields bytes
+# is archive-nested. A nested archive is reported, not unpacked;
 # the other members are still read. A link or device member is reported (unzip
 # and tar recreate it, and a link can point out of the install directory).
 # Every entry, a directory included, counts toward the member cap, and the
@@ -645,12 +654,24 @@ def gzip_header(buf):
 STREAMS = ((re.compile(rb"\x1f\x8b\x08"), "gzip"),
            (re.compile(rb"BZh[1-9]1AY&SY"), bz2.BZ2Decompressor),
            (re.compile(rb"\xfd7zXZ\x00"), lzma.LZMADecompressor))
+# Streams the standard library cannot open (#679): flagged on sight, never
+# read. A long signature (zstd, lz4 and its legacy frame, lzip, lzop) counts
+# anywhere; a short one (.Z, raw lzma with the default lc/lp/pb and a
+# dictionary of 64 KiB or more) only where the bytes start — inside
+# compressed data it turns up by chance. Native code that holds a long
+# magic as a constant (docker, busybox) is flagged too: no prefix proves bytes
+# native (a script may start "MZ=1"), and a flag only routes to review.
+OPAQUE = re.compile(rb"\x28\xb5\x2f\xfd|\x04\x22\x4d\x18|\x02\x21\x4c\x18|LZIP\x01|\x89LZO\x00\r\n\x1a\n")
+def opaque(d):
+    return bool(OPAQUE.search(d)) or d[:2] == b"\x1f\x9d" or d[:3] == b"\x5d\x00\x00"
 MAX_SIGNATURES, CHUNK = 4096, 65536
 # got: something was really read (a member, a non-empty stream). damaged: a
 # member or stream failed part-way. Damage is archive-corrupt — unless, in
 # embedded mode, nothing at all was read: then the bytes were never an archive.
 reasons = set()
-state = {"n": 0, "bytes": 0, "raw": 0, "stop": False, "got": False, "damaged": False}
+TOP = b""
+state = {"n": 0, "bytes": 0, "raw": 0, "stop": False, "got": False, "damaged": False,
+         "opaque": False, "depth": 0}
 
 def over():
     reasons.add("archive-over-cap"); state["stop"] = True
@@ -670,12 +691,31 @@ def take(member, data, raw=False):
     if state[key] > max_bytes:
         over(); return
     state["got"] = True
+    if opaque(data): reasons.add("archive-unsupported")
     if data.startswith(MAGIC) or (not raw and (ARCHIVE.search(member) or data[257:262] == b"ustar")):
         reasons.add("archive-nested"); return
     idx = "m%05d" % state["n"]
     with open(os.path.join(out, idx), "wb") as f:
         f.write(data.replace(b"\x00", b""))
     print("M\t%s\t%s" % (idx, re.sub(r"[\x00-\x1f\x7f]", "?", member)))
+    if raw: return
+    # A member may itself be an installer (#679): its streams are read like
+    # those of a script in the tree, one level down. Deeper, a stream that
+    # yields bytes is archive-nested, not read; so is a zip behind a stub (a
+    # zipapp) at any depth.
+    if b"PK\x05\x06" in data and zipfile.is_zipfile(io.BytesIO(data)):
+        reasons.add("archive-nested")
+    elif state["depth"] == 0 and not (any(rx.search(data) for rx, _ in STREAMS) and TOP.find(data) >= 0):
+        # (Bytes the container holds as they are — a plain tar, a stored zip
+        # member — are read by the outer pass already: not twice.)
+        state["depth"] = 1
+        try:
+            read_streams(data, False, member)
+        finally:
+            state["depth"] = 0
+    elif any(inflate(memoryview(data)[m.start():], mk, 1)[0]
+             for rx, mk in STREAMS for m in list(rx.finditer(data))[:MAX_SIGNATURES]):
+        reasons.add("archive-nested")
 
 def inflate(buf, mk, limit):
     # Fed in chunks, so what a stream yields before a CRC or format error is
@@ -697,13 +737,13 @@ def inflate(buf, mk, limit):
     except Exception:
         return b"".join(parts), False
 
-def read_tar(t):
+def read_tar(t, prefix=""):
     for i in t:
         if not count(): return
         if i.isdir(): continue
         if not i.isreg(): reasons.add("archive-unsupported"); continue
         if i.size >= room(): over(); return
-        take(i.name, t.extractfile(i).read(room()))
+        take(prefix + i.name, t.extractfile(i).read(room()))
 
 def read_zip(z, data):
     for i in z.infolist():
@@ -726,7 +766,10 @@ def read_zip(z, data):
         if part or i.file_size == 0:
             take(i.filename, part)
 
-def read_streams(data, tar_read):
+def read_streams(data, tar_read, inner=None):
+    # inner: the member these bytes are, when they are one. Damage there is
+    # not archive-corrupt: a member is often a binary, and stray signatures in
+    # it decode to bytes that then fail. What they yield is still scanned.
     view = memoryview(data)
     hits = sorted(((m.start(), mk) for rx, mk in STREAMS for m in rx.finditer(data)), key=lambda h: h[0])
     if len(hits) > MAX_SIGNATURES:
@@ -738,26 +781,30 @@ def read_streams(data, tar_read):
         if not stream:
             # A signature that yields nothing is not a stream (a decoy, a
             # signature in text) — except where the file claims to be one.
-            if not ok and off == 0 and not embedded: state["damaged"] = True
+            if not ok and off == 0 and not embedded and inner is None: state["damaged"] = True
             continue
-        if not ok: state["damaged"] = True
+        if not ok and inner is None: state["damaged"] = True
         if not count(): break
         found = True
-        single = re.search(r"\.(gz|bz2|xz)$", name, re.I) if off == 0 else None
+        single = re.search(r"\.(gz|bz2|xz)$", name, re.I) if off == 0 and inner is None else None
         label = os.path.basename(name)[:-len(single.group(0))] if single else "<stream@%d>" % off
+        if inner is not None: label = inner + "!" + label
         take(label, stream, raw=True)
         if stream[257:262] == b"ustar" and not (off == 0 and tar_read) and not state["stop"]:
             try:
                 with tarfile.open(fileobj=io.BytesIO(stream), ignore_zeros=True) as t:
-                    read_tar(t)
+                    read_tar(t, "" if inner is None else inner + "!")
             except Exception:
-                state["damaged"] = True
+                if inner is None: state["damaged"] = True
     return found
 
 rc = 0
 try:
     with open(blob, "rb") as f:
         data = f.read()
+    TOP = data
+    if opaque(data):
+        reasons.add("archive-unsupported"); state["opaque"] = True
     # Each reading on its own: one that fails (a tar.gz with trailing bytes
     # breaks is_tarfile) must not skip the others.
     tar_read = zip_read = streams_read = False
@@ -786,8 +833,8 @@ try:
             rc = 3
         else:
             reasons.add("archive-corrupt")
-    elif not read and not state["got"]:
-        if re.search(r"\.(zst|7z|rar)$", name, re.I):
+    elif not read and not state["got"] and not state["opaque"]:
+        if re.search(r"\.(zst|tzst|lz4|lz|tlz|lzma|z|lzo|7z|rar)$", name, re.I):
             reasons.add("archive-unsupported")
         else:
             rc = 3
@@ -1103,7 +1150,10 @@ curation_safety_screen() {
                 # A file whose bytes hold an archive (an extensionless zip, a
                 # zipapp behind a shebang, a makeself installer): its text scan
                 # saw compressed bytes, so read the archive too.
-                if printf '%s' "$ftext" | LC_ALL=C grep -qaE "$_CURATION_EMBEDDED_RE"; then
+                # A file that starts like a .Z or raw lzma stream goes too: the
+                # reader looks at its real first bytes (NUL bytes are gone here).
+                if printf '%s' "$ftext" | LC_ALL=C grep -qaE "$_CURATION_EMBEDDED_RE" \
+                    || case "$ftext" in $'\x1f\x9d'* | ']'*) true ;; *) false ;; esac; then
                     _curation_scan_archive "$path" embedded
                 fi
                 # The commands a JSON config declares, rebuilt one per line, are
