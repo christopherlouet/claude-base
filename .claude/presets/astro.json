@@ -38,20 +38,20 @@
       "url": "https://github.com/vercel-labs/agent-skills",
       "rationale": "react-best-practices (Vercel Engineering) for React islands within Astro",
       "condition": "if using React islands",
-      "pinnedRef": "1a2c79d4e6c4a2283dc2c614b6538cbe1ed5ca62",
+      "pinnedRef": "5a37a6329fbad3666c3207392a6a7c0110e92efb",
       "trustTrack": "authority",
       "provenance": "Vercel",
-      "lastVerified": "2026-10-30"
+      "lastVerified": "2026-12-06"
     },
     {
       "id": "shadcn-ui/ui (skills/shadcn)",
       "url": "https://github.com/shadcn-ui/ui/tree/main/skills/shadcn",
       "rationale": "shadcn/ui patterns within Astro components",
       "condition": "if using shadcn/ui",
-      "pinnedRef": "shadcn@4.23.0",
+      "pinnedRef": "shadcn@4.24.1",
       "trustTrack": "authority",
       "provenance": "shadcn",
-      "lastVerified": "2026-10-30"
+      "lastVerified": "2026-12-06"
     },
     {
       "id": "frontend-design@claude-plugins-official",
