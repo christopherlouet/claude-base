@@ -241,16 +241,19 @@
       "foundationSkill": "growth-seo",
       "vendorId": "AgriciDaniel/claude-seo",
       "vendorUrl": "https://github.com/AgriciDaniel/claude-seo",
-      "pinnedRef": "v2.2.0",
+      "pinnedRef": "v3.0.0",
       "trustTrack": "community",
       "trustVerdict": "pass",
       "provenance": "AgriciDaniel (community)",
       "adviceNeutrality": "pass",
-      "lastVerified": "2026-06-13",
+      "lastVerified": "2026-12-20",
       "status": "candidate",
       "sourceAudit": "growth-skills-pilot-2026-05-21",
       "flags": [
-        "reduce-planned: positioning-review Wave 1 reduces foundation to a pointer — vendor materially superior"
+        "reduce-planned: positioning-review Wave 1 reduces foundation to a pointer — vendor materially superior",
+        "safety screen v3.0.0: DEMOTED exec-surface-over-cap, remote-exec, prompt-injection; re-pinned by hand 2026-12-20 (#720). lastVerified here is that manual review, not a screen pass. Re-run with a raised file cap: the whole surface read (detailComplete), 25 findings, all in tests/: 23 injection strings the tests feed to the repo's own defences, 2 docstrings saying curl|bash was removed. None of the 25 executes anything. v3.0.0 is an annotated tag on commit e878b34556f4938158c740868e9eb93a08ccff88",
+        "v3.0.0 plugin hooks (active only when installed as a plugin; install.sh copies them but does not register them), each run as node hooks/run-python-hook.js, which spawns Python: PreToolUse on Read/Write/Edit/MultiEdit/NotebookEdit/Grep/Glob (blocks the plugin's own credential stores, asks before reads of ~/.claude.json, ~/.claude/settings.json and settings.local.json), PreToolUse on DataForSEO MCP tools (spend cap) and PostHog exec (read-only gate), PostToolUse on Edit/Write (validate-schema.py) and on DataForSEO tools (spend logging). Read by hand: no network calls; the DataForSEO gate writes its config, ledger and lock under ~/.config/claude-seo",
+        "install.sh installs user-global into ~/.claude (it takes no project argument), from its own fresh clone of REPO_TAG (defaults to v3.0.0, overridden by the CLAUDE_SEO_TAG env var), not from the clone the user ran it from. It then runs scripts/claude-seo setup: a venv, pip install -r requirements.txt from PyPI (29 lines, version ranges, no hashes) and playwright install chromium"
       ]
     },
     {
