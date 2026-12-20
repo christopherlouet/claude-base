@@ -584,10 +584,19 @@ ln -s ~/dev/vendor-skills/resend/skills/react-email ./.claude/skills/react-email
 
 **Install**:
 ```bash
-git clone --depth 1 https://github.com/AgriciDaniel/claude-seo ~/dev/vendor-skills/claude-seo
-# The repo ships install.sh / install.ps1 for plugin-style installation
-~/dev/vendor-skills/claude-seo/install.sh ./your-project
+# 1. Download. An older clone at this path: remove it first, or the clone fails
+git clone --depth 1 --branch v3.0.0 https://github.com/AgriciDaniel/claude-seo ~/dev/vendor-skills/claude-seo
+# 2. Verify: the tag install.sh will install must be the pin (v3.0.0), and CLAUDE_SEO_TAG must be unset
+grep -n 'REPO_TAG=' ~/dev/vendor-skills/claude-seo/install.sh; echo "CLAUDE_SEO_TAG=${CLAUDE_SEO_TAG:-<unset>}"
+# 3. Run. No project argument: it installs user-global into ~/.claude
+~/dev/vendor-skills/claude-seo/install.sh
 ```
+
+What `install.sh` does, so you know what you run:
+
+- It installs from its **own** fresh clone of `REPO_TAG`, not from the clone above. `REPO_TAG` defaults to the release's tag and is overridden by the `CLAUDE_SEO_TAG` environment variable: step 2 checks both.
+- It runs `scripts/claude-seo setup`, which creates a Python venv, `pip install`s `requirements.txt` from PyPI (version ranges, no hashes) and downloads Chromium with `playwright install chromium`.
+- It copies the hooks but does not register them. They are active only when the repo is installed as a Claude Code plugin: a guard on file tools (blocks the plugin's credential stores, asks before reading `~/.claude.json` and `~/.claude/settings*.json`), a DataForSEO spend cap that writes a ledger under `~/.config/claude-seo`, a PostHog read-only gate, and a schema check after each Edit/Write.
 
 **Provenance & advice-neutrality**: Community-authored (single maintainer, AgriciDaniel), MIT-licensed. Mass adoption (6,800+★ as of 2026-05-21) clears the community-trust bar by orders of magnitude. Advice is stack-neutral (SEO guidance, no lock-in).
 
