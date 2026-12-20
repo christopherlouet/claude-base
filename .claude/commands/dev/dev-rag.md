@@ -35,7 +35,7 @@ vector database schema, documented pipeline and evaluation results.
 
 ## See also (vendor depth)
 
-This command stays the **framework-neutral** RAG layer (chunking, embeddings, vector-store choice, retrieval strategy, faithfulness metrics — independent of any one framework). If your project is on **LangChain/LangGraph**, pair it with [`langchain-ai/langchain-skills` › `langchain-rag`](https://github.com/langchain-ai/langchain-skills) — LangChain's own skill for the loaders/embeddings/vector-store pipeline. See [`docs/recipes/recommended-vendor-skills.md`](../../../docs/recipes/recommended-vendor-skills.md) §"LangChain — `langchain-rag`".
+This command is the **framework-neutral** RAG layer: chunking, embeddings, vector-store choice, retrieval strategy and faithfulness metrics, independent of any one framework. No vendor skill is recommended alongside it today. LangChain's `langchain-rag` skill, which this section used to point to, was moved to `skills/.legacy` upstream and is no longer maintained. The curation watch-list (`.claude/curation/awaiting-vendors.json`) tracks a successor.
 
 ---
 

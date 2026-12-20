@@ -193,24 +193,6 @@ npx skills add anthropics/skills
 
 ---
 
-### LangChain — `langchain-rag` (dev-rag companion)
-
-**Covers**: the RAG pipeline within LangChain/LangGraph — loaders, embeddings, vector stores, retrieval.
-
-**When to install**: projects on **LangChain/LangGraph**. The foundation's `dev-rag` stays the **framework-neutral** RAG layer (chunking, embedding choice, vector-store selection, faithfulness metrics) and points here for LangChain depth. **Do NOT** treat it as framework-agnostic RAG (it is LangChain-scoped).
-
-**Pair with**: claude-base's `dev-rag` (framework-neutral pipeline + evaluation).
-
-**Install** (verify on their README):
-```bash
-git clone --depth 1 https://github.com/langchain-ai/langchain-skills ~/dev/vendor-skills/langchain
-# Symlink the langchain-rag skill into ./.claude/skills/
-```
-
-**Provenance & advice-neutrality**: LangChain (open-source, provider-agnostic framework); no root LICENSE file at pin time — track.
-
----
-
 ### Vercel — `vercel-labs/agent-skills`
 
 **Covers**: `react-best-practices` (40+ rules across 8 categories from Vercel Engineering), React Composition Patterns, React View Transitions, `deploy-to-vercel`, `vercel-optimize`, Web Design Guidelines. **React + Vercel-deploy focused — no dedicated Next.js skill here.** The Next.js team ships its own in the framework repo, [`vercel/next.js/skills`](https://github.com/vercel/next.js/tree/canary/skills) (Cache Components and Partial Prefetching adoption, dev loop); App Router / RSC / Server Actions stay claude-base's `dev-nextjs`.
