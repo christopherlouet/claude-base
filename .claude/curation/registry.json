@@ -356,12 +356,12 @@
       "foundationSkill": "ops-infra-code",
       "vendorId": "antonbabenko/terraform-skill",
       "vendorUrl": "https://github.com/antonbabenko/terraform-skill",
-      "pinnedRef": "v1.17.2",
+      "pinnedRef": "v1.18.2",
       "trustTrack": "community",
       "trustVerdict": "pass",
       "provenance": "Anton Babenko (independent maintainer)",
       "adviceNeutrality": "pass",
-      "lastVerified": "2026-10-30",
+      "lastVerified": "2026-12-20",
       "status": "candidate",
       "sourceAudit": "supply-audit-2026-10-03",
       "flags": [
@@ -371,7 +371,8 @@
         "reduced 2026-10-03: ops-infra-code was an excerpt of this skill; now a pointer keeping state/plan/scan/deploy-gate discipline",
         "safety screen v1.17.1: pass — exec surface and root docs only (root record: the screen does not open skills/terraform-skill/)",
         "read 2026-10-03: references/security-compliance.md installs Trivy with an unpinned pipe-to-shell line — a doc instruction, not executed; the foundation skill tells users to prefer a pinned release",
-        "triggering 2026-10-03 (Opus, 3/3): installed together, ops-infra-code fires and the vendor skills do not — the pointer keeps the core HCL patterns for that reason and for its agent, which preloads it"
+        "triggering 2026-10-03 (Opus, 3/3): installed together, ops-infra-code fires and the vendor skills do not — the pointer keeps the core HCL patterns for that reason and for its agent, which preloads it",
+        "safety screen v1.18.2: DEMOTED destructive-rm x2, both in README.md update steps (rm -rf of the user's own ~/.cursor and ~/.gemini skill copy, then a fresh cp); re-pinned by hand 2026-12-20 (#720). lastVerified here is that manual review, not a screen pass. The screen does not open skills/terraform-skill/ (root record): the v1.17.2..v1.18.2 diff of skills/ was read by hand, and its only downloads are CI examples fetching terraform from releases.hashicorp.com"
       ]
     },
     {
