@@ -172,6 +172,16 @@ curation_stable_release() {
     printf '%s\n' "$tag"
 }
 
+# CURATION_PRESET_LOCATOR — the jq program that reads where a preset's vendor
+# skill lives, one line per recommendation: its github url when it has one, else
+# its id (or a non-github url). A github url names the repo AND the subpath; an
+# id may be a label such as "owner/repo (sub/dir)" that parses as no repo, which
+# dropped the entry and left the pin-time screen on the whole repo (#720).
+# shellcheck disable=SC2034  # read by curation-emit.sh and curation-watch.sh
+CURATION_PRESET_LOCATOR='.recommendedVendorSkills[]?
+    | if ((.url // "") | test("^https?://github\\.com/")) then .url else (.id // .url) end
+    // empty'
+
 # Directory names a monorepo uses for structure: a path segment named so does
 # not identify the package a tag names when the path has another name
 # (`packages/core/skills` pinned to `@acme/skills@2.0.0` is core's skills, not

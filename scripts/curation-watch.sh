@@ -250,7 +250,7 @@ _repo_has_root_record() {
         [ -f "$registry" ] && jq -r '.records[].vendorId // empty' "$registry" 2>/dev/null
         for f in "$presets_dir"/*.json; do
             [ -f "$f" ] || continue
-            jq -r '.recommendedVendorSkills[]? | (.id // .url) // empty' "$f" 2>/dev/null
+            jq -r "$CURATION_PRESET_LOCATOR" "$f" 2>/dev/null
         done
     } | sed -e 's#^https\{0,1\}://github.com/##' -e 's#[?\#].*$##' -e 's#/$##' \
       | grep -qxF "$want"

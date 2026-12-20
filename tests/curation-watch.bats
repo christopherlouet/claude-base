@@ -1527,6 +1527,64 @@ EOF
     [ -z "$output" ]
 }
 
+@test "_subpaths_for_repo: a preset id that is a label, not a path, scopes by its github url (#720)" {
+    # Two real presets name a skill "owner/repo (sub/dir)". That id parses as no
+    # repo at all, so the url beside it must give the subpath; before #720 the
+    # entry was dropped and the screen ran on the whole repo.
+    cat > "$TEST_DIR/presets/p.json" <<'EOF'
+{ "recommendedVendorSkills": [
+  {"id":"acme/mono (skills/best)","url":"https://github.com/acme/mono/tree/main/skills/best"}
+] }
+EOF
+    run bash -c "source '$EMIT_LIB'; _subpaths_for_repo acme/mono '$TEST_DIR/registry.json' '$TEST_DIR/presets'"
+    [ "$status" -eq 0 ]
+    [ "$output" = "skills/best" ]
+}
+
+@test "_subpaths_for_repo: a marketplace url still leaves the scope to the id (#720)" {
+    cat > "$TEST_DIR/presets/p.json" <<'EOF'
+{ "recommendedVendorSkills": [
+  {"id":"acme/mono/plugins/x","url":"https://claude.com/plugins/x"}
+] }
+EOF
+    run bash -c "source '$EMIT_LIB'; _subpaths_for_repo acme/mono '$TEST_DIR/registry.json' '$TEST_DIR/presets'"
+    [ "$status" -eq 0 ]
+    [ "$output" = "plugins/x" ]
+}
+
+@test "_subpaths_for_repo: the real presets scope homeassistant-ai and shadcn to their skill dir (#720)" {
+    # Self-application: the two label-style ids in the shipped presets.
+    local real="$BATS_TEST_DIRNAME/.."
+    run bash -c "source '$EMIT_LIB'; _subpaths_for_repo homeassistant-ai/skills '$real/.claude/curation/registry.json' '$real/.claude/presets'"
+    [ "$status" -eq 0 ]
+    [ "$output" = "skills/home-assistant-best-practices" ]
+    run bash -c "source '$EMIT_LIB'; _subpaths_for_repo shadcn-ui/ui '$real/.claude/curation/registry.json' '$real/.claude/presets'"
+    [ "$status" -eq 0 ]
+    [ "$output" = "skills/shadcn" ]
+}
+
+@test "_repo_has_root_record: a label id reads its github url, root or subpath (#720)" {
+    # The watch's twin of _subpaths_for_repo must read a preset the same way:
+    # a label id with a root url watches the whole repo, with a subpath url not.
+    sed -n '/^_repo_has_root_record()/,/^}/p' "$WATCH" > "$TEST_DIR/root.sh"
+    local lib="$BATS_TEST_DIRNAME/../scripts/lib/curation-common.sh"
+    echo '{ "records": [] }' > "$TEST_DIR/registry.json"
+    cat > "$TEST_DIR/presets/p.json" <<'EOF'
+{ "recommendedVendorSkills": [
+  {"id":"acme/mono (skills/best)","url":"https://github.com/acme/mono/tree/main/skills/best"}
+] }
+EOF
+    run bash -c "source '$lib'; source '$TEST_DIR/root.sh'; _repo_has_root_record acme/mono '$TEST_DIR/registry.json' '$TEST_DIR/presets'"
+    [ "$status" -eq 1 ]
+    cat > "$TEST_DIR/presets/p.json" <<'EOF'
+{ "recommendedVendorSkills": [
+  {"id":"acme/mono (whole repo)","url":"https://github.com/acme/mono"}
+] }
+EOF
+    run bash -c "source '$lib'; source '$TEST_DIR/root.sh'; _repo_has_root_record acme/mono '$TEST_DIR/registry.json' '$TEST_DIR/presets'"
+    [ "$status" -eq 0 ]
+}
+
 @test "_subpaths_for_repo: only matches the requested repo-root" {
     cat > "$TEST_DIR/registry.json" <<'EOF'
 { "records": [
