@@ -92,10 +92,13 @@
       "url": "https://github.com/homeassistant-ai/skills/tree/main/skills/home-assistant-best-practices",
       "rationale": "Idiomatic Home Assistant configuration: native triggers over templates, entity_id over device_id, automation modes",
       "condition": "if the project holds a Home Assistant configuration",
-      "pinnedRef": "166defa51c606b3c77d45a9b29a459d1f993f357",
+      "pinnedRef": "cb73de8954e5a1be99bae93e97e27dd10ba3fb5a",
       "trustTrack": "community",
       "provenance": "homeassistant-ai (community — the official Home Assistant org publishes no skills)",
-      "lastVerified": "2026-10-30"
+      "lastVerified": "2026-12-20",
+      "flags": [
+        "safety screen cb73de8 (2026-12-20): DEMOTED yaml-config-unparsed, 0 findings; re-pinned by hand (#720). lastVerified is that manual review, not a screen pass. Config-shaped YAML: references/examples.yaml (ZHA event_data command: single/double/hold, HA event names) and .github/workflows/pr-codex-review-request.yml (a JS ternary read as a YAML complex key). Read by hand in 166defa..cb73de8: the skill's Markdown references plus examples.yaml; plugin.json and marketplace.json change their version only (no hooks, no MCP servers)"
+      ]
     }
   ],
   "defaults": {
