@@ -18,18 +18,18 @@
   "records": [
     {
       "foundationSkill": "dev-frontend-design",
-      "vendorId": "anthropics/claude-code/plugins/frontend-design",
+      "vendorId": "anthropics/claude-plugins-official/plugins/frontend-design",
       "vendorUrl": "https://claude.com/plugins/frontend-design",
-      "pinnedRef": "536a2e23d9e28586f81f17b3535281b5f2995a70",
+      "pinnedRef": "c9308d8f85c0dd11919e9c9620743e5246980241",
       "trustTrack": "authority",
       "trustVerdict": "pass",
       "provenance": "Anthropic",
       "adviceNeutrality": "pass",
-      "lastVerified": "2026-09-11",
+      "lastVerified": "2026-12-20",
       "status": "candidate",
       "sourceAudit": "dev-skills-pilot-2026-05-05",
       "flags": [
-        "marketplace-plugin: pinnedRef tracks anthropics/claude-code HEAD (plugins/frontend-design subpath)"
+        "marketplace-plugin: pinnedRef tracks anthropics/claude-plugins-official HEAD (plugins/frontend-design subpath); moved from anthropics/claude-code, whose plugins/ was emptied upstream (2026-12)"
       ]
     },
     {
