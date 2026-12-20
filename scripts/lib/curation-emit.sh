@@ -199,8 +199,7 @@ _subpaths_for_repo() {
         [ -f "$registry" ] && jq -r '.records[].vendorId // empty' "$registry" 2>/dev/null
         for f in "$presets_dir"/*.json; do
             [ -f "$f" ] || continue
-            # A github url names the repo and its subpath for sure; an id may be
-            # a label ("owner/repo (sub/dir)") that parses as no repo (#720).
+            # Both the id and the url of each entry: the union only widens (#720).
             jq -r "$CURATION_PRESET_LOCATOR" "$f" 2>/dev/null
         done
     } | {

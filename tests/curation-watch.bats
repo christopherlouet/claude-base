@@ -1563,6 +1563,45 @@ EOF
     [ "$output" = "skills/shadcn" ]
 }
 
+@test "_subpaths_for_repo: a root id still wins over a url into a subdir (#720 review)" {
+    cat > "$TEST_DIR/presets/p.json" <<'EOF'
+{ "recommendedVendorSkills": [
+  {"id":"acme/mono","url":"https://github.com/acme/mono/tree/main/sub"},
+  {"id":"acme/mono/other"}
+] }
+EOF
+    run bash -c "source '$EMIT_LIB'; _subpaths_for_repo acme/mono '$TEST_DIR/registry.json' '$TEST_DIR/presets'"
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+}
+
+@test "_subpaths_for_repo: an odd url never narrows a root id (#720 review)" {
+    local u
+    for u in "https://github.com/acme/mono.git" "https://github.com/acme/mono/tree/main" \
+             "https://github.com/acme/mono/blob/main/skills/x/SKILL.md"; do
+        jq -n --arg u "$u" '{recommendedVendorSkills:[{id:"acme/mono",url:$u},{id:"acme/mono/other"}]}' \
+            > "$TEST_DIR/presets/p.json"
+        run bash -c "source '$EMIT_LIB'; _subpaths_for_repo acme/mono '$TEST_DIR/registry.json' '$TEST_DIR/presets'"
+        [ "$status" -eq 0 ]
+        [ -z "$output" ] || { echo "url $u narrowed the scope to: $output"; false; }
+    done
+}
+
+@test "_subpaths_for_repo: a non-string url does not drop the file's other entries (#720 review)" {
+    # The sibling lives in the registry: had the preset file dropped out, the
+    # scope would narrow to "other", not stay empty.
+    echo '{ "records": [ {"vendorId":"acme/mono/other"} ] }' > "$TEST_DIR/registry.json"
+    cat > "$TEST_DIR/presets/p.json" <<'EOF'
+{ "recommendedVendorSkills": [
+  {"id":"acme/x","url":["https://github.com/acme/x"]},
+  {"id":"acme/mono","url":"https://github.com/acme/mono"}
+] }
+EOF
+    run bash -c "source '$EMIT_LIB'; _subpaths_for_repo acme/mono '$TEST_DIR/registry.json' '$TEST_DIR/presets'"
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+}
+
 @test "_repo_has_root_record: a label id reads its github url, root or subpath (#720)" {
     # The watch's twin of _subpaths_for_repo must read a preset the same way:
     # a label id with a root url watches the whole repo, with a subpath url not.
