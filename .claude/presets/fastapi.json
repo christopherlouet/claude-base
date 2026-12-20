@@ -71,10 +71,10 @@
       "url": "https://github.com/antonbabenko/terraform-skill",
       "rationale": "Comprehensive Terraform/OpenTofu patterns",
       "condition": "if deploying via Terraform/OpenTofu",
-      "pinnedRef": "v1.17.2",
+      "pinnedRef": "v1.18.2",
       "trustTrack": "community",
       "provenance": "Anton Babenko (community)",
-      "lastVerified": "2026-10-30"
+      "lastVerified": "2026-12-20"
     }
   ],
   "defaults": {
