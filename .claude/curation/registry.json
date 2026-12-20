@@ -160,23 +160,6 @@
       ]
     },
     {
-      "foundationSkill": "dev-rag",
-      "vendorId": "langchain-ai/langchain-skills/config/skills/langchain-rag",
-      "vendorUrl": "https://github.com/langchain-ai/langchain-skills/tree/main/config/skills/langchain-rag",
-      "pinnedRef": "v0.1.0",
-      "trustTrack": "authority",
-      "trustVerdict": "pass",
-      "provenance": "LangChain",
-      "adviceNeutrality": "pass",
-      "lastVerified": "2026-06-25",
-      "status": "candidate",
-      "sourceAudit": "graduation-supply-audit-2026-06-21",
-      "flags": [
-        "POINT not REDUCE: framework-scoped (LangChain); dev-rag kept as the framework-neutral RAG layer",
-        "license: MIT declared in .claude-plugin/plugin.json (no LICENSE file) — recognized by the manifest license probe"
-      ]
-    },
-    {
       "foundationSkill": "ops-database",
       "vendorId": "mongodb/agent-skills",
       "vendorUrl": "https://github.com/mongodb/agent-skills",
