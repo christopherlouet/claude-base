@@ -1602,6 +1602,19 @@ EOF
     [ -z "$output" ]
 }
 
+@test "_subpaths_for_repo: a path id ignores a homepage url, as on main (#725 review 2)" {
+    # The registry pairs subpath vendorIds with a repo-homepage vendorUrl; a
+    # preset written the same way must keep its subpath, not widen to root.
+    cat > "$TEST_DIR/presets/p.json" <<'EOF'
+{ "recommendedVendorSkills": [
+  {"id":"acme/mono/skills/x","url":"https://github.com/acme/mono"}
+] }
+EOF
+    run bash -c "source '$EMIT_LIB'; _subpaths_for_repo acme/mono '$TEST_DIR/registry.json' '$TEST_DIR/presets'"
+    [ "$status" -eq 0 ]
+    [ "$output" = "skills/x" ]
+}
+
 @test "_repo_has_root_record: a label id reads its github url, root or subpath (#720)" {
     # The watch's twin of _subpaths_for_repo must read a preset the same way:
     # a label id with a root url watches the whole repo, with a subpath url not.

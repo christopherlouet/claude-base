@@ -173,14 +173,25 @@ curation_stable_release() {
 }
 
 # CURATION_PRESET_LOCATOR — the jq program that reads where a preset's vendor
-# skill lives: BOTH its id and its url, one line each, strings only. Before #720
-# it read ".id // .url", and an id written as a label ("owner/repo (sub/dir)")
-# parses as no repo, so the entry was dropped. The readers take the union:
-# a line that parses adds its subpath, one that names the repo root keeps the
-# whole repo, and one that does not parse is skipped. Reading both can only
-# widen the scope, never narrow it; picking one of the two could (#725 review).
+# skill lives, one line per recommendation: its id when the id reads as a path
+# ("owner/repo" or "owner/repo/sub/dir", no space), exactly as before #720;
+# its url ONLY when the id is a label such as "owner/repo (sub/dir)", which
+# parses as no repo and used to drop the entry, leaving the pin-time screen on
+# the whole repo (#720). Strings only: a non-string field must not abort jq for
+# the whole file.
+#
+# The url is a fallback and never a peer of a path id. Two reviews of #725 found
+# a url read beside the id could narrow the scope or mark a subpath skill as
+# the whole repo: a homepage url (the registry's own vendorUrl habit), a bare
+# /tree/<branch>, a /blob/ file link, a branch name with a slash. A url cannot
+# say where its branch ends, so it is trusted only when nothing better exists.
+# Known limit, label ids only: such a url still yields a wrong subpath, which
+# shows as subpath-unresolved (review) or as drift never seen. Write a label id
+# with a /tree/<branch>/<dir> url, as the shipped presets do.
 # shellcheck disable=SC2034  # read by curation-emit.sh and curation-watch.sh
-CURATION_PRESET_LOCATOR='.recommendedVendorSkills[]? | (.id, .url) | strings'
+CURATION_PRESET_LOCATOR='.recommendedVendorSkills[]?
+    | if ((.id | strings | test("^[^/[:space:]]+/[^/[:space:]]+(/[^[:space:]]*)?$")) // false)
+      then .id else (.url | strings) end'
 
 # Directory names a monorepo uses for structure: a path segment named so does
 # not identify the package a tag names when the path has another name
