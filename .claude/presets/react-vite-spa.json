@@ -37,10 +37,10 @@
       "url": "https://github.com/vercel-labs/agent-skills",
       "rationale": "Canonical React patterns from Vercel Engineering (valid outside Next.js for SPA work)",
       "condition": "always",
-      "pinnedRef": "1a2c79d4e6c4a2283dc2c614b6538cbe1ed5ca62",
+      "pinnedRef": "18e8440f8e9eebe072fe1617bf19af957e942a97",
       "trustTrack": "authority",
       "provenance": "Vercel",
-      "lastVerified": "2026-10-30"
+      "lastVerified": "2026-12-20"
     },
     {
       "id": "frontend-design@claude-plugins-official",
@@ -57,20 +57,20 @@
       "url": "https://github.com/shadcn-ui/ui/tree/main/skills/shadcn",
       "rationale": "shadcn/ui CLI v4, Radix + Base UI primitives, theming patterns",
       "condition": "if using shadcn/ui",
-      "pinnedRef": "shadcn@4.23.0",
+      "pinnedRef": "shadcn@4.24.1",
       "trustTrack": "authority",
       "provenance": "shadcn",
-      "lastVerified": "2026-10-30"
+      "lastVerified": "2026-12-20"
     },
     {
       "id": "lingui/skills",
       "url": "https://github.com/lingui/skills",
       "rationale": "Lingui i18n patterns for React (sourced from specs/marketplace-audit/dev-skills-pilot)",
       "condition": "if using Lingui for i18n",
-      "pinnedRef": "cd49c09125b4f372022aee240e23b58cc9e88b56",
+      "pinnedRef": "0aae72c4f2733d75276cf7ac083997a29255f007",
       "trustTrack": "authority",
       "provenance": "Lingui",
-      "lastVerified": "2026-11-11"
+      "lastVerified": "2026-12-20"
     }
   ],
   "defaults": {
