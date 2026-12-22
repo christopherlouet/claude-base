@@ -63,7 +63,7 @@ All fields available in the YAML frontmatter of a skill:
 |----------|-------------|
 | `$ARGUMENTS` | All arguments passed to the skill |
 | `$ARGUMENTS[N]` | Argument by index (0-based) |
-| `$N` | Shortcut for `$ARGUMENTS[N]` |
+| `$N` | Shortcut for `$ARGUMENTS[N]`. Since CC 2.1.347 N is a single digit, so a dollar sign followed by one digit anywhere in the body (a price, for example) can be replaced by an argument when the skill gets one: write prices another way, and use the bracket form for index 10 and above |
 | `${CLAUDE_SESSION_ID}` | Current session ID |
 
 ### Dynamic context injection

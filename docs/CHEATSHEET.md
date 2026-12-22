@@ -488,12 +488,14 @@ Categories:
 
 ## Reasoning Keywords
 
-| Keyword | Level |
+The control for how hard Claude thinks is the **effort level** (`/effort low|medium|high|xhigh|max`), not wording.
+
+| In the prompt | Effect |
 |---------|--------|
-| `think` | Basic |
-| `think hard` | Deep |
-| `think harder` | Deeper |
-| `ultrathink` | Maximum |
+| `ultrathink` | Asks for deeper reasoning on that one turn without changing the session's effort. On recent models and interfaces it can also raise that turn to `xhigh` (one level below `max`), unless effort is capped lower; the conditions are in the model config page linked below. `CLAUDE_CODE_DISABLE_ULTRATHINK=1` turns the keyword off |
+| `think`, `think hard`, `think harder` | Not keywords: ordinary prompt text that can nudge Claude within its effort setting, never past it |
+
+([model config](https://code.claude.com/docs/en/model-config#use-ultrathink-for-one-off-deep-reasoning))
 
 ---
 

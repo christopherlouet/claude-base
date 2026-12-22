@@ -585,7 +585,7 @@ A research pass on May 4, 2026 against the official plugin docs ([code.claude.co
 | Gap | Impact on `claude-base` |
 |---|---|
 | **Rules (`.claude/rules/`) are not a plugin component** | The 30 path-specific rules in this foundation cannot ship via plugin. Users would need to copy them manually post-install. |
-| **`settings.json` scope inside plugins is limited** to `agent` and `subagentStatusLine` | Plugins cannot configure `permissions`, `env`, or top-level `hooks` for the user's session. Foundation defaults (deny lists, env, ~15 PostToolUse hooks) cannot be auto-installed. |
+| **`settings.json` scope inside plugins is limited** to `agent` (deprecated since CC 2.1.323: it still applies but warns at startup) — `subagentStatusLine` was removed in CC 2.1.323 | Plugins cannot configure `permissions`, `env`, or top-level `hooks` for the user's session. Foundation defaults (deny lists, env, ~15 PostToolUse hooks) cannot be auto-installed. |
 | **No first-install / setup callback** | `scripts/new-project.sh` (the foundation orchestrator) has no equivalent. A plugin user gets skills/agents/commands immediately but no workspace setup. |
 
 For a foundation whose value sits in the **integration of all four extension types plus settings + setup logic**, losing two of those layers (rules + settings + setup) is a non-starter today.

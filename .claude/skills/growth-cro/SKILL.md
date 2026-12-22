@@ -159,7 +159,7 @@ Signup → [Activation] → [Aha Moment] → [Habit Formation]
 
 ```
 [ Free ]        [ Pro ★ ]        [ Enterprise ]
-  $0              $29/mo           Custom
+  0/mo            $29/mo           Custom
   3 projects      Unlimited        Unlimited
   1 user          10 users         Unlimited
   Basic support   Priority         Dedicated
