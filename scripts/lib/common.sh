@@ -1225,18 +1225,24 @@ detect_security_drift() {
         # crashes, is cut by its timeout or is missing refuses the call instead
         # of letting it through. An install whose settings.json predates that
         # still fails open, and `update` leaves settings.json alone by default.
-        n=$(jq '[.hooks.PreToolUse[]? | (.hooks // [])[] | select((.command // "") | test("scripts/hooks/")) | select(has("onFailure") | not)] | length' "$settings" 2>/dev/null || echo 0)
-        if [ "${n:-0}" -gt 0 ]; then
-            printf 'hook-fail-open: %d PreToolUse guard(s) carry no onFailure — one that crashes, times out or is missing lets the call through; re-sync with `update --settings --hook-scripts`\n' "$n"
-            count=$((count + 1))
-        fi
+        # PreSkillShellCommand carries copies of the same guards.
+        for ev in PreToolUse PreSkillShellCommand; do
+            n=$(jq --arg ev "$ev" '[(.hooks // {})[$ev][]? | (.hooks // [])[] | select((.command // "") | test("scripts/hooks/")) | select(has("onFailure") | not)] | length' "$settings" 2>/dev/null || echo 0)
+            if [ "${n:-0}" -gt 0 ]; then
+                printf 'hook-fail-open: %d %s guard(s) carry no onFailure — one that crashes, times out or is missing lets the call through; re-sync with `update --settings --hook-scripts`\n' "$n" "$ev"
+                count=$((count + 1))
+            fi
+        done
 
         # Shell a skill injects as it loads fires PreSkillShellCommand (Claude
         # Code 2.1.332+), never PreToolUse: a guard wired on PreToolUse alone is
         # not called for it (measured 2026-12-22 on 2.1.356).
+        # An entry counts only if its matcher (anchored regex) covers Bash.
         local gaps
         gaps=$(jq -r '
-            def guards($e): [.hooks[$e][]? | (.hooks // [])[] | (.command // "")
+            def bash: (.matcher // "") as $m
+                | $m == "" or $m == "*" or (try ("Bash" | test("^(?:" + $m + ")$")) catch false);
+            def guards($e): [.hooks[$e][]? | select(bash) | (.hooks // [])[] | (.command // "")
                 | capture("scripts/hooks/(?<s>(command-validator|destructive-ops|bash-write-guard)\\.sh)").s];
             (guards("PreToolUse") - guards("PreSkillShellCommand")) | unique | join(", ")' "$settings" 2>/dev/null || true)
         if [ -n "$gaps" ]; then

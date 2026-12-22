@@ -562,6 +562,37 @@ EOF2
     [[ "$output" == *"hook-skill-shell: bash-write-guard.sh "* ]]
 }
 
+@test "detect_security_drift: a skill-shell guard under a matcher that misses Bash is a gap" {
+    skip_if_no_jq
+    mkdir -p "$TEST_DIR/.claude" "$TEST_DIR/scripts/hooks"
+    : > "$TEST_DIR/scripts/hooks/command-validator.sh"
+    local m
+    # %s = the matcher member of the PreSkillShellCommand entry.
+    local tpl='{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"command":"bash scripts/hooks/command-validator.sh","onFailure":"block"}]}],"PreSkillShellCommand":[{%s"hooks":[{"command":"bash scripts/hooks/command-validator.sh","onFailure":"block"}]}]}}'
+    for m in '"matcher":"Edit|Write",' '"matcher":"BashOutput",'; do
+        # shellcheck disable=SC2059  # the template is the format
+        printf "$tpl" "$m" > "$TEST_DIR/.claude/settings.json"
+        run detect_security_drift "$TEST_DIR"
+        [[ "$output" == *"hook-skill-shell: command-validator.sh "* ]] || { echo "missed: $m" >&2; return 1; }
+    done
+    for m in '' '"matcher":"",' '"matcher":"*",' '"matcher":"Bash|PowerShell",' '"matcher":"Bash.*",'; do
+        # shellcheck disable=SC2059
+        printf "$tpl" "$m" > "$TEST_DIR/.claude/settings.json"
+        run detect_security_drift "$TEST_DIR"
+        [[ "$output" != *"hook-skill-shell"* ]] || { echo "false alarm: $m" >&2; return 1; }
+    done
+}
+
+@test "detect_security_drift: flags PreSkillShellCommand guards that carry no onFailure" {
+    skip_if_no_jq
+    mkdir -p "$TEST_DIR/.claude" "$TEST_DIR/scripts/hooks"
+    : > "$TEST_DIR/scripts/hooks/g.sh"
+    printf '%s' '{"hooks":{"PreToolUse":[{"hooks":[{"command":"bash scripts/hooks/g.sh","onFailure":"block"}]}],"PreSkillShellCommand":[{"hooks":[{"command":"bash scripts/hooks/g.sh"}]}]}}' > "$TEST_DIR/.claude/settings.json"
+    run detect_security_drift "$TEST_DIR"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"hook-fail-open: 1 PreSkillShellCommand guard(s)"* ]]
+}
+
 @test "detect_security_drift: no skill-shell finding when covered, nor when no guard is wired" {
     skip_if_no_jq
     mkdir -p "$TEST_DIR/.claude"
