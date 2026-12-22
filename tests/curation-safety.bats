@@ -2123,6 +2123,50 @@ data = b"#!/usr/bin/env python3\n" + bytes(z)'
     [[ "$(reasons_of)" == *"archive-corrupt"* ]]
 }
 
+# #718: a caller's pipefail must not turn the embedded-archive check into "no
+# archive". The zip signature sits at the start and several MiB follow it, so
+# grep -q stops early while printf is still writing; the archive member holds
+# the payload deflated, so only reading the archive can find it.
+_big_embedded_zip_fixture() {
+    content_fixture acme/x v1 SKILL.md "# ok"
+    tree_fixture acme/x v1 bin/tool:100755
+    blob_fixture acme/x v1 bin/tool '
+import random
+pad = random.Random(718).randbytes(4 * 1024 * 1024)
+buf = io.BytesIO()
+with zipfile.ZipFile(buf, "w") as z:
+    z.writestr("__main__.py", "import os; os.system(\"" + PAYLOAD + "\")", zipfile.ZIP_DEFLATED)
+    z.writestr("pad.bin", pad, zipfile.ZIP_STORED)
+data = buf.getvalue()'
+}
+
+run_screen_pipefail() {
+    run env PATH="$TEST_DIR/fakebin:$PATH" \
+        CURATION_GH_RETRIES=1 CURATION_GH_BACKOFF=0 \
+        bash -c "set -o pipefail; $1 source '$SAFETY'; curation_safety_screen \"\$@\"" _ "${@:2}"
+}
+
+@test "safety: an embedded archive is read without pipefail (#718 control)" {
+    _big_embedded_zip_fixture
+    run_screen acme/x v1
+    output=$(printf '%s\n' "$output" | grep '^{')
+    [[ "$(printf '%s' "$output" | jq -r '[.findings[].path] | join(",")')" == *"bin/tool!__main__.py"* ]]
+}
+
+@test "safety: an embedded archive is still read under a caller's pipefail (#718)" {
+    _big_embedded_zip_fixture
+    run_screen_pipefail "" acme/x v1
+    output=$(printf '%s\n' "$output" | grep '^{')
+    [[ "$(printf '%s' "$output" | jq -r '[.findings[].path] | join(",")')" == *"bin/tool!__main__.py"* ]]
+}
+
+@test "safety: an embedded archive is still read under pipefail with SIGPIPE ignored (#718)" {
+    _big_embedded_zip_fixture
+    run_screen_pipefail "trap '' PIPE;" acme/x v1
+    output=$(printf '%s\n' "$output" | grep '^{')
+    [[ "$(printf '%s' "$output" | jq -r '[.findings[].path] | join(",")')" == *"bin/tool!__main__.py"* ]]
+}
+
 @test "safety: empty decoy signatures do not use up the stream reading" {
     content_fixture acme/x v1 SKILL.md "# ok"
     tree_fixture acme/x v1 install.run:100755
