@@ -101,6 +101,7 @@ Sandbox example for `.claude/settings.json` (`sandbox` is a top-level key, a sib
 {
   "sandbox": {
     "enabled": true,
+    "allowUnsandboxedCommands": false,
     "network": {
       "allowedDomains": ["*.npmjs.org", "github.com", "*.github.com"],
       "deniedDomains": ["pastebin.com", "transfer.sh"]
@@ -109,6 +110,9 @@ Sandbox example for `.claude/settings.json` (`sandbox` is a top-level key, a sib
   }
 }
 ```
+
+Without `allowUnsandboxedCommands: false`, Claude can retry a blocked command outside the sandbox, and a
+bare `Bash` allow rule (the foundation ships one) approves the retry with no prompt.
 
 Do not rely on a deny rule to forbid a program's *option*. Measured on `find` (CLI 2.1.356):
 `Bash(find * -delete)` refuses a command that ends there and lets `-delete -print` or `-execdir` through,

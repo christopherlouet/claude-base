@@ -56,7 +56,10 @@ tests-first, an audit report, a clean PR) are things a native session never make
 
 `.claude/settings.json` also ships native `permissions.deny` rules. They are a real refusal — not
 a hook — and they cover things no foundation hook does: `git reset --hard`, `git clean -fdx`,
-`git push --force`. Keep them.
+`git push --force`. Keep them. They are prefixes, though: the push rules need the flag right after
+`push` or `push origin`, and `git push origin main --force` or `git push origin +main` is refused
+neither by them nor by the command validator (validator run on 2026-12-23). On the hosting side, a
+protected branch is what refuses every form.
 
 But **do not read coverage into a deny rule without checking its shape.** Measured on this
 repository (2026-09-01, `specs/guardrail-cleanup/native-coverage.md`): the Bash deny matcher is
@@ -151,7 +154,8 @@ does not make for you.
 
 Where the sandbox does start, two later changes matter (from the changelog, not measured here): since
 2.1.341 sandboxed commands no longer read saved SSH, cloud and similar logins by default (allow one
-path with `sandbox.filesystem.allowRead`), and since 2.1.345 auto mode checks sandboxed commands
+path with `sandbox.filesystem.allowRead`; npm, GitHub CLI, Docker and Kubernetes logins stay readable
+unless you add them under `sandbox.credentials.files`), and since 2.1.345 auto mode checks sandboxed commands
 like any other, so `sandbox.autoAllowBashIfSandboxed` no longer approves them there.
 
 These are observations of CLI 2.1.283 and 2.1.356, not limits of the design: re-test when a later CLI changes
