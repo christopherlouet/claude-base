@@ -95,21 +95,14 @@ Hardening applied directly by the CLI. Worth knowing to write consistent `permis
 - **Sandbox deniedDomains**: prefer `sandbox.network.deniedDomains` to explicitly exclude sensitive domains even under a wildcard `allowedDomains`.
 - **UI-spoofing fix**: multiline comments in Bash commands now display the full command to prevent a comment from masking the actual intent.
 
-To apply in `.claude/settings.json` (`sandbox` is a top-level key, a sibling of `permissions`):
+Sandbox example for `.claude/settings.json` (`sandbox` is a top-level key, a sibling of `permissions`):
 
 ```json
 {
-  "permissions": {
-    "deny": [
-      "Bash(find * -delete)", "Bash(find * -delete *)",
-      "Bash(find * -exec *)", "Bash(find * -execdir *)",
-      "Bash(find * -ok *)", "Bash(find * -okdir *)"
-    ]
-  },
   "sandbox": {
     "enabled": true,
     "network": {
-      "allowedDomains": ["*.npmjs.org", "*.github.com"],
+      "allowedDomains": ["*.npmjs.org", "github.com", "*.github.com"],
       "deniedDomains": ["pastebin.com", "transfer.sh"]
     },
     "failIfUnavailable": true
@@ -117,8 +110,9 @@ To apply in `.claude/settings.json` (`sandbox` is a top-level key, a sibling of 
 }
 ```
 
-The `find` rules were measured one by one (CLI 2.1.356); a rule without a trailing `*` matches only a
-command that ends there. They cover `find`, not another program or a script that deletes.
+Do not rely on a deny rule to forbid a program's *option*. Measured on `find` (CLI 2.1.356):
+`Bash(find * -delete)` refuses a command that ends there and lets `-delete -print` or `-execdir` through,
+and each form added leaves another. Deny the whole program, or decide in a `PreToolUse` hook.
 
 Prove the sandbox starts on the host before committing it: on Ubuntu 24.04+ it did not (measured,
 CLI 2.1.283 and 2.1.356), and every Bash command then fails. See `docs/GUARDRAILS.md`, "Path rules and the
