@@ -1137,7 +1137,7 @@ curation_safety_screen() {
     else
         [ "$rc" -eq 3 ] && reasons+=("exec-surface-truncated")
         [ "$rc" -eq 4 ] && reasons+=("exec-surface-over-cap")
-        local path ftext
+        local path ftext emb_rc
         while IFS= read -r path; do
             [ -n "$path" ] || continue
             # A doc that is also exec surface (an executable README) is scanned
@@ -1152,7 +1152,14 @@ curation_safety_screen() {
                 # saw compressed bytes, so read the archive too.
                 # A file that starts like a .Z or raw lzma stream goes too: the
                 # reader looks at its real first bytes (NUL bytes are gone here).
-                if printf '%s' "$ftext" | LC_ALL=C grep -qaE "$_CURATION_EMBEDDED_RE" \
+                # grep's own status, never the pipeline's (#718): grep -q stops at
+                # the first signature while printf may still be writing a big
+                # file, so under a caller's pipefail the pipeline fails and an
+                # archive read as "none". Only a clean no-match (1) skips the
+                # archive reader; a grep error (>1) reads it, failing safe.
+                printf '%s' "$ftext" 2>/dev/null | LC_ALL=C grep -qaE "$_CURATION_EMBEDDED_RE"
+                emb_rc=${PIPESTATUS[1]}
+                if [ "$emb_rc" -ne 1 ] \
                     || case "$ftext" in $'\x1f\x9d'* | ']'*) true ;; *) false ;; esac; then
                     _curation_scan_archive "$path" embedded
                 fi
