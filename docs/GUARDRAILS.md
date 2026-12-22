@@ -76,6 +76,9 @@ Two consequences worth stating plainly:
   cannot fire either — a command's first token is a program, not an operator. Both shapes are now
   refused by `tests/settings-guards.bats`; a rule that cannot fire is worse than an absent one,
   because it reads as protection.
+- **`:*` is a wildcard only at the end of a rule.** Measured on 2026-12-22 (CLI 2.1.356):
+  `Bash(find:* -delete)` let `find … -delete` run, `Bash(find * -delete)` refused it. The same test
+  file refuses this shape in the settings and in the JSON examples of the docs.
 - **The hook is what covers the destructive class.** `command-validator.sh` refuses `rm -rf /`,
   several system directories at once, `dd if=/dev/zero of=/dev/sda`, `mkfs.ext4 /dev/sda1` and — since
   the gap was measured on 2026-09-01 — an entire home directory (`/home/<user>`, `/Users/<user>`,
@@ -133,7 +136,8 @@ shipped settings for that reason:
   `apply-seccomp: write /proc/self/setgroups (nested userns is capability-restricted …)`.
   `enableWeakerNestedSandbox` does not change it.
 - With `allowUnsandboxedCommands` at its default (`true`), a `claude -p` run did **not** fall back
-  outside the sandbox: the command simply failed.
+  outside the sandbox: the command simply failed. On 2.1.356, three commands in a row in one session
+  all failed the same way, with `failIfUnavailable`, `enableWeakerNestedSandbox` or neither set.
 
 Enabling it by default would break Bash for every user on such a host. On macOS (Seatbelt) or a
 Linux without that restriction, it can be enabled per machine in `~/.claude/settings.json` (not

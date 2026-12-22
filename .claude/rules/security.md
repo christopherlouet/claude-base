@@ -100,7 +100,7 @@ To apply in `.claude/settings.json` (`sandbox` is a top-level key, a sibling of 
 ```json
 {
   "permissions": {
-    "deny": ["Bash(find:* -delete)", "Bash(find:* -exec *)"]
+    "deny": ["Bash(find * -delete)", "Bash(find * -exec *)"]
   },
   "sandbox": {
     "network": {
