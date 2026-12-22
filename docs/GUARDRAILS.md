@@ -122,8 +122,11 @@ The same split applies to writes. `permissions.blockWritesOutsideWorkingDirector
 makes Write, Edit and NotebookEdit refuse any path outside the working directories. Measured on
 2026-12-22 (CLI 2.1.356): the Write tool was refused, and `echo hi > <same directory>` in Bash went
 through. It stops a misdirected edit, not a command, and it also refuses legitimate writes to
-`~/.claude/`, such as `/lessons`, unless that directory is added. The foundation does not ship it;
-turn it on per machine or per project if that trade suits you.
+`~/.claude/`, such as `/lessons`, unless that directory is added with `/add-dir`, `--add-dir`, or
+`additionalDirectories` in user or managed settings (project settings do not lift the block). Per the
+[settings reference](https://code.claude.com/docs/en/settings-reference#permissions-blockwritesoutsideworkingdirectories),
+it also takes away the `EnterWorktree` and `ExitWorktree` tools. The foundation does not ship it; turn
+it on per machine or per project if that trade suits you.
 
 The **Bash sandbox** (`sandbox.enabled`) is designed to close that gap: it limits what a command
 and its children can read, write and reach on the network. That was not measured, because on the
