@@ -612,7 +612,10 @@ Enable in `.claude/settings.local.json` (not committed):
 | `forceRemoteSettingsRefresh` | Blocks startup until remote managed settings are refreshed (policy) |
 | Theme `"Auto (match terminal)"` | Automatically follows the terminal's dark/light mode (CLI 2.1.111+) |
 | `attribution.sessionUrl` | Set `false` to omit the claude.ai session link from commits and PRs (web / Remote Control sessions) — the native toggle for the "no AI attribution in commits/PRs" convention (CLI 2.1.183, June 2026) |
-| `sandbox.credentials` | Blocks sandboxed commands from reading credential files and secret env vars — defense-in-depth for the secrets-management posture (CLI 2.1.187, June 2026) |
+| `sandbox.credentials` | Blocks sandboxed commands from reading credential files and secret env vars — defense-in-depth for the secrets-management posture (CLI 2.1.187, June 2026). Saved SSH, cloud and similar logins are blocked by default since 2.1.341, npm, GitHub CLI, Docker and Kubernetes ones are not; `sandbox.credentials.preset: "none"` lifts that |
+| `sandbox.filesystem.ask` | Paths that sandboxed commands can't open until you allow them on a prompt (CLI 2.1.354+) |
+| `permissions.blockWritesOutsideWorkingDirectories` | Write, Edit and NotebookEdit refuse paths outside the working directories, in every permission mode (CLI 2.1.314+). Bash redirections still write there, and the worktree tools go away: see `docs/GUARDRAILS.md` |
+| `permissions.denyInsteadOfPrompting` | A call that would wait on a permission prompt is denied and the turn continues — for unattended sessions. User or managed settings, or `--settings`; ignored in project settings (CLI 2.1.319+) |
 | `respondToBashCommands` | Set `false` so `! <cmd>` shell-mode output is not auto-explained by the model (saves a prompt per `!` call) (CLI 2.1.186, June 2026) |
 
 ### Permission parameter matching — `Tool(param:value)` (CLI 2.1.178, June 2026)
@@ -634,7 +637,7 @@ Enable in `.claude/settings.local.json` (not committed):
 }
 ```
 
-Use it to cap sub-agent cost (gate `model:opus`/`model:fable*`), to require confirmation before `isolation:worktree`/`remote` agents, or to scope any tool by a sensitive parameter. The foundation ships none of these by default (it stays cost-neutral) — they are opt-in hardening a project can add.
+Use it to cap sub-agent cost (gate `model:opus`/`model:fable*`), to require confirmation before `isolation:worktree`/`remote` agents, or to scope any tool by a sensitive parameter. The foundation ships one of them, `ask: Agent(model:fable)`; the others are opt-in hardening a project can add. Since CLI 2.1.352, deny and ask rules also match one parameter of an MCP tool, such as `mcp__github__create_pull_request(repo:acme*)`.
 
 ## LSP (Language Server Protocol)
 
