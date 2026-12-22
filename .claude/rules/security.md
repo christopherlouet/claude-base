@@ -113,5 +113,5 @@ To apply in `.claude/settings.json` (`sandbox` is a top-level key, a sibling of 
 ```
 
 Prove the sandbox starts on the host before committing it: on Ubuntu 24.04+ it did not (measured,
-CLI 2.1.283), and every Bash command then fails. See `docs/GUARDRAILS.md`, "Path rules and the
+CLI 2.1.283 and 2.1.356), and every Bash command then fails. See `docs/GUARDRAILS.md`, "Path rules and the
 Bash sandbox: why neither ships".

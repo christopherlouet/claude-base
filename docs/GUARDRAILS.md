@@ -101,7 +101,7 @@ somewhere else.
 
 A path rule such as `deny: Read(~/.ssh/**)` looks like it fences a directory off. Measured on
 2026-09-27 (CLI 2.1.283, fresh `claude -p` sessions, a witness file standing in for the secret, a
-decoy rule as control), it does less:
+decoy rule as control) and again on 2026-12-22 (CLI 2.1.356, same answers), it does less:
 
 | Read of the denied file | Refused? |
 |---|---|
@@ -115,9 +115,16 @@ leave the key usable, while a literal read of anything under the directory (a pu
 `config` file) is refused like the key itself. The foundation therefore ships **no** path rule on `~/.ssh`,
 `~/.gnupg` or `~/.aws`.
 
+The same split applies to writes. `permissions.blockWritesOutsideWorkingDirectories` (CLI 2.1.314+)
+makes Write, Edit and NotebookEdit refuse any path outside the working directories. Measured on
+2026-12-22 (CLI 2.1.356): the Write tool was refused, and `echo hi > <same directory>` in Bash went
+through. It stops a misdirected edit, not a command, and it also refuses legitimate writes to
+`~/.claude/`, such as `/lessons`, unless that directory is added. The foundation does not ship it;
+turn it on per machine or per project if that trade suits you.
+
 The **Bash sandbox** (`sandbox.enabled`) is designed to close that gap: it limits what a command
 and its children can read, write and reach on the network. That was not measured, because on the
-host tested (Ubuntu 26.04, CLI 2.1.283) the sandbox does not start, and it is not enabled in the
+host tested (Ubuntu 26.04, CLI 2.1.283, then 2.1.356 with the same error) the sandbox does not start, and it is not enabled in the
 shipped settings for that reason:
 
 - Since 24.04, Ubuntu sets `kernel.apparmor_restrict_unprivileged_userns=1`. `bwrap` itself runs,
@@ -135,7 +142,12 @@ turns every Bash call into a failure. Making it start on Ubuntu means
 relaxing the user-namespace restriction for a `bwrap` binary, a host-wide trade-off the foundation
 does not make for you.
 
-These are observations of CLI 2.1.283, not limits of the design: re-test when a later CLI changes
+Where the sandbox does start, two later changes matter (from the changelog, not measured here): since
+2.1.341 sandboxed commands no longer read saved SSH, cloud and similar logins by default (allow one
+path with `sandbox.filesystem.allowRead`), and since 2.1.345 auto mode checks sandboxed commands
+like any other, so `sandbox.autoAllowBashIfSandboxed` no longer approves them there.
+
+These are observations of CLI 2.1.283 and 2.1.356, not limits of the design: re-test when a later CLI changes
 how the sandbox starts its seccomp helper, and revisit the shipped settings if it then starts.
 
 ## 3. Verification gates — *proof, not the model's word*
