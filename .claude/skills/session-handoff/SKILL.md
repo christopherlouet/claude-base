@@ -17,7 +17,7 @@ Claude Code natively covers resuming **your own** session — do not rebuild tha
 |------|---------------|
 | Resume my own session | `claude --resume <id>` (full context) |
 | Recap after a break or `/compact` | `/recap` |
-| Persistent preferences/decisions across sessions | auto memory (`~/.claude/memory/`) |
+| Persistent preferences/decisions across sessions | auto memory (`~/.claude/projects/<project>/memory/`); a rule that must always hold goes in `CLAUDE.md` or `.claude/rules/` instead, since Claude Code no longer presents `MEMORY.md` as instructions to follow exactly (CC 2.1.348) |
 
 **This skill's delta is the cross-boundary case**: native memory and `--resume` are personal and machine-local — they do not transfer to a teammate, a CI agent, another tool, or another workstation. A committed `handoff.md` does.
 
