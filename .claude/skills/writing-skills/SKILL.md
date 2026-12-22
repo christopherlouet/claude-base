@@ -74,12 +74,10 @@ Use the backtick-bang syntax to inject live data:
 - The result replaces the placeholder
 - Outside auto mode the command must be allowed, or the invocation aborts. The foundation's settings allow `Bash`; a project that narrowed them allows the precise command in its own permission settings (e.g. `Bash(gh pr diff:*)`). Foundation skills still declare no `allowed-tools`
 
-Example:
-```markdown
-## PR Context
-- Diff: !`gh pr diff`
-- Files: !`gh pr diff --name-only`
-```
+- An injection is live wherever it sits at the start of a line or after a space, **code fences included**: spell an example out in words, as above, or it runs on every load
+- `PreToolUse` hooks never see these commands. The foundation wires its Bash guards on `PreSkillShellCommand` too (Claude Code 2.1.332+): a refused command is replaced by the refusal and the skill still loads
+
+Typical use: a "PR context" section whose lines inject `gh pr diff` and `gh pr diff --name-only`.
 
 ### Frontmatter best practices
 

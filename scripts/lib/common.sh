@@ -1230,6 +1230,19 @@ detect_security_drift() {
             printf 'hook-fail-open: %d PreToolUse guard(s) carry no onFailure — one that crashes, times out or is missing lets the call through; re-sync with `update --settings --hook-scripts`\n' "$n"
             count=$((count + 1))
         fi
+
+        # Shell a skill injects as it loads fires PreSkillShellCommand (Claude
+        # Code 2.1.332+), never PreToolUse: a guard wired on PreToolUse alone is
+        # not called for it (measured 2026-12-22 on 2.1.356).
+        local gaps
+        gaps=$(jq -r '
+            def guards($e): [.hooks[$e][]? | (.hooks // [])[] | (.command // "")
+                | capture("scripts/hooks/(?<s>(command-validator|destructive-ops|bash-write-guard)\\.sh)").s];
+            (guards("PreToolUse") - guards("PreSkillShellCommand")) | unique | join(", ")' "$settings" 2>/dev/null || true)
+        if [ -n "$gaps" ]; then
+            printf 'hook-skill-shell: %s not wired on PreSkillShellCommand — shell a skill injects as it loads bypasses it; needs Claude Code 2.1.332+ (older versions warn about the event at start), re-sync with `update --settings --hook-scripts`\n' "$gaps"
+            count=$((count + 1))
+        fi
     fi
 
     # A security guard that has fallen behind the foundation is the shape that

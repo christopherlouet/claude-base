@@ -355,3 +355,66 @@ WRONG_ONFAILURE="$GUARDS_FILTER | select(if (.s | IN(\$open[])) then .o != \"con
     run jq -r '.permissions.deny[] | select(test("^Bash\\(.*\\*.*:\\*\\)$"))' "$SETTINGS"
     [ -z "$output" ] || { echo "mixed-wildcard deny rules: $output" >&2; return 1; }
 }
+
+# =============================================================================
+# PreSkillShellCommand — shell a skill injects as it loads. PreToolUse does not
+# fire for it. Measured 2026-12-22 (CLI 2.1.356), one hook refusing one word:
+# wired on PreToolUse only, the injected command ran and the hook was never
+# called; wired on PreSkillShellCommand too, it was refused.
+# =============================================================================
+INJECTED_GUARDS="command-validator.sh destructive-ops.sh bash-write-guard.sh"
+
+@test "injected shell: the Bash safety guards are wired on PreSkillShellCommand too" {
+    local g pre inj
+    for g in $INJECTED_GUARDS; do
+        # Same entry on both events: matcher, timeout and onFailure must not drift.
+        pre=$(jq -cS --arg g "$g" '.hooks.PreToolUse[] | select(.hooks[0].command | contains($g)) | {matcher, hooks}' "$SETTINGS")
+        inj=$(jq -cS --arg g "$g" '.hooks.PreSkillShellCommand[]? | select(.hooks[0].command | contains($g)) | {matcher, hooks}' "$SETTINGS")
+        [ -n "$pre" ] || { echo "$g is not wired on PreToolUse" >&2; return 1; }
+        [ "$pre" = "$inj" ] || { echo "$g: PreToolUse=$pre PreSkillShellCommand=$inj" >&2; return 1; }
+    done
+}
+
+@test "injected shell: each guard refuses its PreSkillShellCommand payload and lets a plain one through" {
+    local repo="$BATS_TEST_TMPDIR/inj" g cmd rc payload want
+    mkdir -p "$repo"
+    git -C "$repo" init -q
+    printf '{}' > "$repo/.eslintrc.json"
+    for g in $INJECTED_GUARDS; do
+        for want in 2 0; do
+            case "$want:$g" in
+                2:command-validator.sh) cmd='sudo ls' ;;
+                2:destructive-ops.sh)   cmd='psql -c "DROP TABLE users"' ;;
+                2:bash-write-guard.sh)  cmd='sed -i s/a/b/ .eslintrc.json' ;;
+                *)                      cmd='git log -1' ;;
+            esac
+            payload=$(jq -cn --arg c "$cmd" '{hook_event_name:"PreSkillShellCommand",tool_name:"Bash",tool_input:{command:$c},command_name:"x",command_source:"projectSettings",invoked_by:"user"}')
+            rc=0
+            (cd "$repo" && CLAUDE_PROJECT_DIR="$repo" bash "$BASE_DIR/scripts/hooks/$g" <<<"$payload" >/dev/null 2>&1) || rc=$?
+            [ "$rc" -eq "$want" ] || { echo "$g on '$cmd': exit $rc, want $want" >&2; return 1; }
+        done
+    done
+}
+
+# An injection is live even inside a code fence: the example in writing-skills
+# ran `gh pr diff` on every load (measured 2026-12-22).
+live_injection() { grep -rnE '(^|[[:space:]])!`[^`]+`|^[[:space:]]*```!' "$@"; }
+
+@test "injected shell: no shipped skill or command injects any (an example in a code fence is live)" {
+    run live_injection "$BASE_DIR/.claude/skills" "$BASE_DIR/.claude/commands"
+    # 1 = grep ran and found nothing; 2 would be a missing path, not a pass.
+    [ "$status" -eq 1 ] || { echo "live injections: $output" >&2; return 1; }
+}
+
+@test "injected shell: the injection scanner is not vacuous" {
+    local f="$BATS_TEST_TMPDIR/s.md"
+    printf -- '- Diff: !`gh pr diff`\n' > "$f"
+    run live_injection "$f"
+    [ "$status" -eq 0 ]
+    printf '```!\nls\n```\n' > "$f"
+    run live_injection "$f"
+    [ "$status" -eq 0 ]
+    printf '| `npm ERR!`, `ERESOLVE` |\n' > "$f"
+    run live_injection "$f"
+    [ "$status" -eq 1 ]
+}

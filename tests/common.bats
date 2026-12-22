@@ -543,6 +543,36 @@ EOF2
     [[ "$output" != *"hook-fail-open"* ]]
 }
 
+@test "detect_security_drift: flags Bash guards that do not cover commands a skill injects" {
+    skip_if_no_jq
+    mkdir -p "$TEST_DIR/.claude" "$TEST_DIR/scripts/hooks"
+    : > "$TEST_DIR/scripts/hooks/command-validator.sh"
+    : > "$TEST_DIR/scripts/hooks/bash-write-guard.sh"
+    # One guard covered, one not: only the second is a gap.
+    cat > "$TEST_DIR/.claude/settings.json" <<'EOF2'
+{ "hooks": {
+  "PreToolUse": [ { "matcher": "Bash", "hooks": [
+    { "type": "command", "command": "bash scripts/hooks/command-validator.sh", "onFailure": "block" },
+    { "type": "command", "command": "bash scripts/hooks/bash-write-guard.sh", "onFailure": "block" } ] } ],
+  "PreSkillShellCommand": [ { "matcher": "Bash", "hooks": [
+    { "type": "command", "command": "bash scripts/hooks/command-validator.sh", "onFailure": "block" } ] } ] } }
+EOF2
+    run detect_security_drift "$TEST_DIR"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"hook-skill-shell: bash-write-guard.sh "* ]]
+}
+
+@test "detect_security_drift: no skill-shell finding when covered, nor when no guard is wired" {
+    skip_if_no_jq
+    mkdir -p "$TEST_DIR/.claude"
+    cp "$BATS_TEST_DIRNAME/../.claude/settings.json" "$TEST_DIR/.claude/settings.json"
+    run detect_security_drift "$TEST_DIR"
+    [[ "$output" != *"hook-skill-shell"* ]] || false
+    printf '%s' '{ "hooks": {} }' > "$TEST_DIR/.claude/settings.json"
+    run detect_security_drift "$TEST_DIR"
+    [[ "$output" != *"hook-skill-shell"* ]]
+}
+
 @test "detect_security_drift: the foundation's own settings.json has no ms timeout" {
     skip_if_no_jq
     mkdir -p "$TEST_DIR/.claude"

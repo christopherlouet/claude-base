@@ -44,13 +44,17 @@ tests-first, an audit report, a clean PR) are things a native session never make
 |------|------------------|--------------|---------|
 | **Main-branch protection** | committing straight to `main` | PreToolUse (auto-branch) | No |
 | **Secret scan** | a hardcoded key/token reaching the repo (writes only: reading `.env` or another secrets file is deliberately not blocked, and its content reaches the transcript) | PreToolUse `secret-scan.sh` (built-in, zero-dep) | No |
-| **Command validator** | fork bombs, `curl \| sh`, `--no-verify` gate-bypass, … | PreToolUse `command-validator.sh` | No |
-| **Destructive-op confirm** | `DROP`/`TRUNCATE`/`rm -rf` data loss via a command | PreToolUse destructive guard | No |
+| **Command validator** | fork bombs, `curl \| sh`, `--no-verify` gate-bypass, … | PreToolUse + PreSkillShellCommand `command-validator.sh` | No |
+| **Destructive-op confirm** | `DROP`/`TRUNCATE`/`rm -rf` data loss via a command | PreToolUse + PreSkillShellCommand destructive guard | No |
 | **Destructive-migration** | destructive DDL written into a migration *file* | PreToolUse `destructive-migration.sh` | No |
 | **Config-protection** | weakening a linter/formatter config (ESLint, Prettier, Biome, Ruff, markdownlint — not tsconfig or pyproject) to silence a check | PreToolUse `config-protection.sh` | No |
-| **Bash-write guard** | dodging the guards above by writing via Bash (`>`/`tee`/`sed -i`) to a lint config, a secrets file, or a tracked file on `main` | PreToolUse `bash-write-guard.sh` | No |
+| **Bash-write guard** | dodging the guards above by writing via Bash (`>`/`tee`/`sed -i`) to a lint config, a secrets file, or a tracked file on `main` | PreToolUse + PreSkillShellCommand `bash-write-guard.sh` | No |
 | **Lessons budget** | the personal lessons store (`~/.claude/rules/lessons.md`, loaded into every session) growing past its byte budget — a capture must merge or drop first; any shrink always passes, a `(seen N times)` bump is growth like any other; the history register `~/.claude/lessons-history.md` is never measured | PreToolUse `lessons-budget-guard.sh` (+ `bash-write-guard.sh` refuses shell writes to it) | No |
 | **Pre-deploy build** | deploying when the prod build is broken | PreToolUse deploy guard | No |
+
+`PreToolUse` never fires for shell that a skill injects as it loads, a third-party skill's included.
+The three Bash safety guards are therefore wired on `PreSkillShellCommand` as well (Claude Code
+2.1.332+). The secret scan and the test, push and deploy gates are not.
 
 ### The native layer beside them: `permissions.deny`, and what it cannot express
 
