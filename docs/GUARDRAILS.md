@@ -56,7 +56,10 @@ tests-first, an audit report, a clean PR) are things a native session never make
 
 `.claude/settings.json` also ships native `permissions.deny` rules. They are a real refusal — not
 a hook — and they cover things no foundation hook does: `git reset --hard`, `git clean -fdx`,
-`git push --force`. Keep them.
+`git push --force`. Keep them. They are prefixes, though: the push rules need the flag right after
+`push` or `push origin`, and `git push origin main --force` or `git push origin +main` is refused
+neither by them nor by the command validator (validator run on 2026-12-23). On the hosting side, a
+protected branch is what refuses every form.
 
 But **do not read coverage into a deny rule without checking its shape.** Measured on this
 repository (2026-09-01, `specs/guardrail-cleanup/native-coverage.md`): the Bash deny matcher is
@@ -76,6 +79,9 @@ Two consequences worth stating plainly:
   cannot fire either — a command's first token is a program, not an operator. Both shapes are now
   refused by `tests/settings-guards.bats`; a rule that cannot fire is worse than an absent one,
   because it reads as protection.
+- **`:*` is a wildcard only at the end of a rule.** Measured on 2026-12-22 (CLI 2.1.356):
+  `Bash(find:* -delete)` let `find … -delete` run, `Bash(find * -delete)` refused it. The same test
+  file refuses this shape in the settings and in the JSON examples of the docs.
 - **The hook is what covers the destructive class.** `command-validator.sh` refuses `rm -rf /`,
   several system directories at once, `dd if=/dev/zero of=/dev/sda`, `mkfs.ext4 /dev/sda1` and — since
   the gap was measured on 2026-09-01 — an entire home directory (`/home/<user>`, `/Users/<user>`,
@@ -101,7 +107,7 @@ somewhere else.
 
 A path rule such as `deny: Read(~/.ssh/**)` looks like it fences a directory off. Measured on
 2026-09-27 (CLI 2.1.283, fresh `claude -p` sessions, a witness file standing in for the secret, a
-decoy rule as control), it does less:
+decoy rule as control) and again on 2026-12-22 (CLI 2.1.356, same answers), it does less:
 
 | Read of the denied file | Refused? |
 |---|---|
@@ -115,9 +121,19 @@ leave the key usable, while a literal read of anything under the directory (a pu
 `config` file) is refused like the key itself. The foundation therefore ships **no** path rule on `~/.ssh`,
 `~/.gnupg` or `~/.aws`.
 
+The same split applies to writes. `permissions.blockWritesOutsideWorkingDirectories` (CLI 2.1.314+)
+makes Write, Edit and NotebookEdit refuse any path outside the working directories. Measured on
+2026-12-22 (CLI 2.1.356): the Write tool was refused, and `echo hi > <same directory>` in Bash went
+through. It stops a misdirected edit, not a command, and it also refuses legitimate writes to
+`~/.claude/`, such as `/lessons`, unless that directory is added with `/add-dir`, `--add-dir`, or
+`additionalDirectories` in user or managed settings (project settings do not lift the block). Per the
+[settings reference](https://code.claude.com/docs/en/settings-reference#permissions-blockwritesoutsideworkingdirectories),
+it also takes away the `EnterWorktree` and `ExitWorktree` tools. The foundation does not ship it; turn
+it on per machine or per project if that trade suits you.
+
 The **Bash sandbox** (`sandbox.enabled`) is designed to close that gap: it limits what a command
 and its children can read, write and reach on the network. That was not measured, because on the
-host tested (Ubuntu 26.04, CLI 2.1.283) the sandbox does not start, and it is not enabled in the
+host tested (Ubuntu 26.04, CLI 2.1.283, then 2.1.356 with the same error) the sandbox does not start, and it is not enabled in the
 shipped settings for that reason:
 
 - Since 24.04, Ubuntu sets `kernel.apparmor_restrict_unprivileged_userns=1`. `bwrap` itself runs,
@@ -126,7 +142,8 @@ shipped settings for that reason:
   `apply-seccomp: write /proc/self/setgroups (nested userns is capability-restricted …)`.
   `enableWeakerNestedSandbox` does not change it.
 - With `allowUnsandboxedCommands` at its default (`true`), a `claude -p` run did **not** fall back
-  outside the sandbox: the command simply failed.
+  outside the sandbox: the command simply failed. On 2.1.356, three commands in a row in one session
+  all failed the same way, with `failIfUnavailable`, `enableWeakerNestedSandbox` or neither set.
 
 Enabling it by default would break Bash for every user on such a host. On macOS (Seatbelt) or a
 Linux without that restriction, it can be enabled per machine in `~/.claude/settings.json` (not
@@ -135,7 +152,13 @@ turns every Bash call into a failure. Making it start on Ubuntu means
 relaxing the user-namespace restriction for a `bwrap` binary, a host-wide trade-off the foundation
 does not make for you.
 
-These are observations of CLI 2.1.283, not limits of the design: re-test when a later CLI changes
+Where the sandbox does start, two later changes matter (from the changelog, not measured here): since
+2.1.341 sandboxed commands no longer read saved SSH, cloud and similar logins by default (allow one
+path with `sandbox.filesystem.allowRead`; npm, GitHub CLI, Docker and Kubernetes logins stay readable
+unless you add them under `sandbox.credentials.files`), and since 2.1.345 auto mode checks sandboxed commands
+like any other, so `sandbox.autoAllowBashIfSandboxed` no longer approves them there.
+
+These are observations of CLI 2.1.283 and 2.1.356, not limits of the design: re-test when a later CLI changes
 how the sandbox starts its seccomp helper, and revisit the shipped settings if it then starts.
 
 ## 3. Verification gates — *proof, not the model's word*

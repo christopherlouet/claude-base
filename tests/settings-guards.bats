@@ -355,3 +355,30 @@ WRONG_ONFAILURE="$GUARDS_FILTER | select(if (.s | IN(\$open[])) then .o != \"con
     run jq -r '.permissions.deny[] | select(test("^Bash\\(.*\\*.*:\\*\\)$"))' "$SETTINGS"
     [ -z "$output" ] || { echo "mixed-wildcard deny rules: $output" >&2; return 1; }
 }
+
+# =============================================================================
+# `:*` is a wildcard only at the END of a rule. Elsewhere the colon is literal, so
+# the rule matches nothing. Measured 2026-12-22 (CLI 2.1.356): under
+# `deny: Bash(find:* -delete)` a `find … -delete` ran and deleted its file;
+# `Bash(find * -delete)` refused it. The dead form sat in our own security rule.
+# =============================================================================
+
+# Only JSON-quoted rules: that is what gets copied; prose may name the dead form.
+mid_rule_colon_star() { grep -rnE '"Bash\([^)"]*:\*[^)"]+\)"' "$@"; }
+
+@test "settings/docs: no quoted Bash rule has :* before its end (it could never match)" {
+    run mid_rule_colon_star "$SETTINGS" "$BASE_DIR/docs" "$BASE_DIR/.claude/rules" "$BASE_DIR/.claude/skills"
+    echo "$output"
+    # 1 = grep ran and found nothing; 2 would be a missing path, not a pass.
+    [ "$status" -eq 1 ]
+}
+
+@test "settings/docs: the mid-rule :* scanner is not vacuous" {
+    local d; d=$(mktemp -d "$BATS_TEST_TMPDIR/x.XXXX")
+    printf '"deny": ["Bash(find:* -delete)"]\n' > "$d/bad.md"
+    printf '"deny": ["Bash(find * -delete)", "Bash(sudo:*)"]\n' > "$d/good.md"
+    run mid_rule_colon_star "$d/bad.md"
+    [ "$status" -eq 0 ]
+    run mid_rule_colon_star "$d/good.md"
+    [ "$status" -eq 1 ]
+}
