@@ -46,6 +46,31 @@ _(Since 2026-12-21, **Opus 5.6** is the recommended default for complex work, an
 
 > **Sonnet 5.5 (2026-09-28 to 2026-12-21):** replaced Sonnet 5 under the `sonnet` alias on the Anthropic API (Bedrock, Google Cloud and Foundry then resolved it to Sonnet 4.5) at the same `$2/$10` per MTok, with cache reads halved to `$0.10`. It is no longer Claude Code's default for subscription seats: Opus has been the default on every plan since 2026-09-22 (CC 2.1.280). This foundation recommends **Opus 5.6 for complex/critical work** (TDD, Audit, architecture) where the quality delta pays off, and Sonnet 5.6 for audits, analyses, and high-volume agentic passes where its price/perf shines.
 
+## Effort of Sub-agents
+
+`/effort` sets the level of the session, and since Claude Code 2.1.317 it reaches only the sub-agents
+that run on **the session's own model**. A sub-agent on another model runs at the level saved for that
+model, or at its default. Measured with a `claude -p` probe (2.1.356, Opus 5.6 session, level read
+back from each sub-agent transcript):
+
+| Session | `opus` agent | `sonnet` agent | `haiku` agent | `sonnet` agent with `effort: high` |
+|---------|--------------|----------------|---------------|-------------------------------------|
+| `low` | `low` | `medium` | `medium` | `high` |
+| `xhigh` | `xhigh` | `medium` | `medium` | `high` |
+| `low`, `CLAUDE_CODE_SUBAGENT_EFFORT=high` | `high` | `high` | `high` | `high` |
+
+No foundation agent sets `effort:`, and most of them run on `sonnet` or `haiku`: raising an Opus
+session to `xhigh` does not deepen them, and lowering it does not make them cheaper. To choose their
+level:
+
+- **One agent:** set `effort:` in its frontmatter, or ask Claude for a level when it launches the agent.
+- **Every agent that names no level:** set `CLAUDE_CODE_SUBAGENT_EFFORT` (2.1.316+).
+- **Everything, session included:** `CLAUDE_CODE_EFFORT_LEVEL` overrides all of the above.
+
+The foundation pins no level: the one comparison run so far found no measurable difference between
+`medium` and `high` on an audit agent (`eval/value-proof/audit-detection/FINDINGS.md`, round 3).
+([effort of sub-agents](https://code.claude.com/docs/en/sub-agents#choose-an-effort-level))
+
 ## Advanced Prompting
 
 | Avoid | Prefer |

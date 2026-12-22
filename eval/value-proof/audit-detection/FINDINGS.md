@@ -83,6 +83,13 @@ and `effort: high` in the frontmatter gave `high`). No foundation agent sets the
 field, so every audit agent silently moved from `high` to `medium`. Question:
 does that cost detection?
 
+> **Superseded in part (2026-12-22).** Since Claude Code 2.1.317 a field-less
+> sub-agent inherits the session's effort only when it runs on the session's
+> model. The results below stand (`qa-security` and the session both ran on Opus,
+> with the arm set by frontmatter); the inheritance rule above no longer holds for
+> agents on another model. See "Effort of Sub-agents" in
+> `docs/reference/best-practices.md`.
+
 **Setup.** `qa-security` (its real definition and preloaded skill) on a fixture
 regenerated from `GROUND_TRUTH.md`, Opus 5.5, session held at `medium`, the arm
 set by the agent's frontmatter `effort` (applied effort read back from each

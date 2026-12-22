@@ -9,7 +9,8 @@
   simulator for complex. A change nobody can check is not finished.
 - **Match reasoning depth to the task**: `low` to read code · `medium` for a standard feature ·
   `high` to design, audit or debug deeply · `xhigh` for critical architecture and security ·
-  `max` for the single hardest problem of a session, never as a default. Set it with `/effort`.
+  `max` for the single hardest problem of a session, never as a default. Set it with `/effort`,
+  which reaches only the sub-agents running on the session's own model.
 
 Everything else about working with Claude Code — model tiers and prices, memory, worktrees,
 `/rewind`, `/recap`, prompt caching — is reference, and lives in
