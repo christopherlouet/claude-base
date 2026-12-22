@@ -74,7 +74,7 @@ Examples of personal preferences:
 # Personal preferences
 
 - Preferred response language: English
-- Preferred model: claude-opus-5-5 for complex tasks
+- Preferred model: claude-opus-5-6 for complex tasks
 - Response format: concise, no repetition
 - My shortcuts: /w = work, /q = qa
 ```
@@ -379,15 +379,15 @@ paths:
 
 | Usage | Model | Why |
 |-------|-------|-----|
-| Hardest / long-horizon autonomous work (rare) | Fable 5.2 (`claude-fable-5-2`) | 2× Opus 5.5 on input and output, the same per cache read (`$0.20`) — **deliberate niche** use |
-| Architecture, design | Opus 5.5 | The default Opus since 2026-09-22, `$4/$20` per MTok, 1M context, `xhigh` effort |
+| Hardest / long-horizon autonomous work (rare) | Fable 5.2 (`claude-fable-5-2`) | 2× Opus 5.6 on input and output, the same per cache read (`$0.20`) — **deliberate niche** use |
+| Architecture, design | Opus 5.6 | The default Opus since 2026-12-21, `$4/$20` per MTok, 1M context, `xhigh` effort |
 | Feature implementation | Sonnet | Speed/quality balance |
 | Exploration, reading | Haiku | Fast for simple operations |
-| Security audits | Sonnet or Opus 5.5 | Detection of subtle flaws |
+| Security audits | Sonnet or Opus 5.6 | Detection of subtle flaws |
 | PR reviews in CI | Haiku | Low cost, high volume |
 | Cloud review (large PRs) | `/code-review ultra` | Parallel agents in cloud (`/ultrareview` is a deprecated alias) |
 
-> **Running the foundation's own heavy sessions on Fable:** Opus 5.5 is the right pick for large migrations and deep audits too — this is Anthropic's own guidance, which still calls Opus 5.5 the daily driver and says to reach for Fable when evals on an Opus model at higher effort still fall short. Reserve `--model fable` (or `/model`) for those runs. Since 2026-11-09 (CC 2.1.321) the `fable` alias resolves to `claude-fable-5-2`, also usable in sub-agent frontmatter. This foundation still never pins an agent to Fable — that is a cost decision, not a limitation. On cost, Fable 5.2 (`$8/$40` per MTok) is 2× Opus 5.5 on input and output, with cache reads at the same `$0.20` ([pricing](https://platform.claude.com/docs/en/about-claude/pricing)).
+> **Running the foundation's own heavy sessions on Fable:** Opus 5.6 is the right pick for large migrations and deep audits too — this is Anthropic's own guidance, which calls Opus 5.6 the model to start with for most workloads and says to reach for Fable when evals on an Opus model at higher effort still fall short. Reserve `--model fable` (or `/model`) for those runs. Since 2026-11-09 (CC 2.1.321) the `fable` alias resolves to `claude-fable-5-2`, also usable in sub-agent frontmatter. This foundation still never pins an agent to Fable — that is a cost decision, not a limitation. On cost, Fable 5.2 (`$8/$40` per MTok) is 2× Opus 5.6 on input and output, with cache reads at the same `$0.20` ([pricing](https://platform.claude.com/docs/en/about-claude/pricing)).
 
 ---
 
@@ -643,7 +643,7 @@ Using the right effort level avoids consuming tokens unnecessarily:
 /effort low      # Reading, exploration
 /effort medium   # Standard implementation
 /effort high     # Architecture, refactoring
-/effort xhigh    # Critical debug (Fable, Opus 5.5/5/4.8/4.7, Sonnet 5.5/5, Haiku 5.5)
+/effort xhigh    # Critical debug (Fable, Opus 5.6/5.5/5/4.8/4.7, Sonnet 5.6/5.5/5, Haiku 5.5)
 ```
 
 ### Typical consumption per workflow phase
@@ -652,7 +652,7 @@ Using the right effort level avoids consuming tokens unnecessarily:
 |-------|---------------------------|-------------------|
 | Explore (medium codebase) | 50k - 150k input | Haiku |
 | Specify (user stories) | 5k - 20k | Sonnet |
-| Plan (complex feature) | 10k - 40k | Opus 5.5 |
+| Plan (complex feature) | 10k - 40k | Opus 5.6 |
 | TDD (implementation) | 30k - 100k | Sonnet |
 | Quality audit | 20k - 60k | Sonnet |
 | PR review | 5k - 15k | Haiku |

@@ -242,11 +242,11 @@ Instructions for the agent...
 | Model | Usage | Cost | Speed | Context | Max output |
 |--------|-------|------|---------|----------|------------|
 | haiku (Haiku 5.5) | Simple tasks, reading | $ | Fast | 1M | 128k |
-| sonnet (Sonnet 5.5) | Complex tasks, analysis | $$ | Medium | 1M | 128k |
-| opus (Opus 5.5) | Critical tasks, adaptive thinking | $$$ | Slower | 1M | 128k |
+| sonnet (Sonnet 5.6) | Complex tasks, analysis | $$ | Medium | 1M | 128k |
+| opus (Opus 5.6) | Critical tasks, adaptive thinking | $$$ | Slower | 1M | 128k |
 | fable (Fable 5.2) | Above-Opus tier — **no foundation agent is pinned to it** | $$$$ | Slowest | 1M | 128k |
 
-Aliases as resolved on the Anthropic API. On Bedrock, Google Cloud and Foundry `sonnet` and `haiku` resolve to Sonnet 4.5 and Haiku 4.5, and on Foundry `opus` to Opus 4.6 ([model config](https://code.claude.com/docs/en/model-config)).
+Aliases as resolved on the Anthropic API. On Bedrock, Google Cloud and Foundry the resolution depends on the provider and the region, and changes with Claude Code releases (the 5.6 models moved several of them in 2.1.354): check [model config](https://code.claude.com/docs/en/model-config) and the [CHANGELOG 2.1.354](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md) for yours.
 
 ### Agent example
 ```yaml

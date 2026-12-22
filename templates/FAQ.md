@@ -171,7 +171,7 @@ No, it's a recommendation. Adapt it to your needs:
 
 ### What is the maximum context size?
 
-Current Claude models (Opus 5.5, Sonnet 5.5, Haiku 5.5, Fable 5.1, and Opus 5, Sonnet 5 and Opus 4.8 before them) have a 1M-token context window; older models can be limited to 200k. For large projects:
+Current Claude models (Opus 5.6, Sonnet 5.6, Haiku 5.5, Fable 5.2, and Opus 5.5, Sonnet 5.5, Opus 5 and Opus 4.8 before them) have a 1M-token context window; older models can be limited to 200k. For large projects:
 - Use targeted agents
 - Analyze by module/folder
 - Exclude irrelevant files
@@ -181,7 +181,7 @@ Current Claude models (Opus 5.5, Sonnet 5.5, Haiku 5.5, Fable 5.1, and Opus 5, S
 
 ### What is Adaptive Thinking?
 
-Introduced with Opus 4.8 and carried by Opus 5 and Opus 5.5, Adaptive Thinking replaces the "extended thinking" toggle with effort levels (`low`, `medium`, `high`, `xhigh`, `max`). The model automatically adjusts its reasoning based on the complexity of the task. This optimizes the cost/quality ratio without manual configuration. On **Fable 5.1** — Anthropic's most capable tier — thinking is always on and cannot be disabled; effort still controls its depth.
+Introduced with Opus 4.8 and carried by Opus 5, 5.5 and 5.6, Adaptive Thinking replaces the "extended thinking" toggle with effort levels (`low`, `medium`, `high`, `xhigh`, `max`). The model automatically adjusts its reasoning based on the complexity of the task. This optimizes the cost/quality ratio without manual configuration. On **Fable 5.2** — Anthropic's most capable tier — and on Opus 5.6 and Sonnet 5.6, thinking is always on and cannot be disabled; effort still controls its depth.
 
 ---
 
