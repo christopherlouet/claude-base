@@ -19,13 +19,17 @@ The project includes automatic hooks in `.claude/settings.json`:
 | `SessionStart` | command | Triggered at session startup (matchers: `startup`, `resume`, `clear`, `compact`) |
 | `UserPromptSubmit` | command | When the user submits a prompt (validation, additional context) |
 | `PreToolUse` | command/prompt | Before tool execution (matcher: `Edit\|Write`, `Bash`) |
+| `PreSkillShellCommand` | command | Before shell that a skill or command injects as it loads. Can block, not rewrite. `PreToolUse` does not fire for these commands (CLI 2.1.332+; an older CLI shows a warning at session start for the unknown event) |
+| `UserPromptExpansion` | command/prompt | When a typed command expands into a prompt, before Claude sees it |
 | `PermissionRequest` | command/prompt | When a permission dialog is shown |
 | `PostToolUse` | command | After successful tool execution |
 | `PostToolUseFailure` | command | After a tool failure |
+| `PostToolBatch` | command | After a batch of parallel tool calls resolves, before the next model call |
 | `SubagentStart` | command | Sub-agent startup |
 | `SubagentStop` | command/prompt | End of sub-agent execution |
 | `Stop` | command/prompt | When Claude finishes responding |
 | `StopFailure` | command | When a turn ends on an API error (rate limit, auth failure) — CLI 2.1.78+ |
+| `Interrupt` | command | When a turn is interrupted; the matcher tells `user`, `session` and `system` apart. Output is ignored (CLI 2.1.335+) |
 | `Setup` | command | Project initialization (`init`) and maintenance (`maintenance`) |
 | `Notification` | command | Notifications (`permission_prompt`, `idle_prompt`, `auth_success`, `elicitation_dialog`) |
 | `PreCompact` | command | Before context compaction (matchers: `manual`, `auto`) |
@@ -35,10 +39,13 @@ The project includes automatic hooks in `.claude/settings.json`:
 | `TaskCreated` | command | When a task is created via `TaskCreate` (CLI 2.1.84+) |
 | `TaskCompleted` | command | When a task is marked completed |
 | `WorktreeCreate` | http | Hook `type: "http"` invoked on worktree creation, must return `hookSpecificOutput.worktreePath` (CLI 2.1.84+) |
+| `WorktreeRemove` | command | When a worktree that a `WorktreeCreate` hook created is being removed |
 | `InstructionsLoaded` | command | When CLAUDE.md and rules are loaded |
 | `Elicitation` | command | When an MCP server requests structured input |
 | `ElicitationResult` | command | When the user responds to an MCP Elicitation |
 | `PermissionDenied` | command | After a permission denial by the auto mode classifier. Return `{retry: true}` to retry |
+| `ConfigChange` | command | When a configuration file changes during a session. Can block the reload |
+| `PreModelSwitch` / `PostModelSwitch` | command | Before and after the session's model changes; they receive `from_model` and `to_model`. `PreModelSwitch` can block the switch |
 | `CwdChanged` | command | When the working directory changes |
 | `DirectoryAdded` | command | After `/add-dir` (or the SDK `register_repo_root`) registers a new working directory mid-session (CLI 2.1.219+) |
 | `FileChanged` | command | When a file is modified |
@@ -48,6 +55,24 @@ The project includes automatic hooks in `.claude/settings.json`:
 
 A `matcher` with a hyphenated identifier (e.g. an agent `code-reviewer`, a tool `mcp__brave-search`) now **exact-matches** — it previously substring-matched, which could fire unintentionally. To match all tools from a hyphenated MCP server, use an explicit pattern: `mcp__brave-search__.*`. This repo's own matchers (`Edit|Write|Bash|MultiEdit|NotebookEdit` + event names) contain no hyphens, so they are unaffected — but a downstream project matching hyphenated agent/MCP names should use the `.*` form.
 
+### What a `Bash` matcher covers
+
+| Where the shell command comes from | `PreToolUse` with a `Bash` matcher |
+|---|---|
+| The Bash tool | runs |
+| The Monitor tool | runs (CLI 2.1.314+); it can deny or ask, not allow or rewrite |
+| A skill or command that injects it as it loads | **does not run**: wire the guard on `PreSkillShellCommand` too |
+
+Measured on 2026-12-22 (CLI 2.1.356) with a hook that refuses one word. The foundation wires the
+command validator, the destructive-ops guard and the Bash-write guard on both events. A project
+installed earlier gets the second one with `claude-base update --settings --hook-scripts`; `doctor`
+and `update` report `hook-skill-shell` until then.
+
+### Input fields added recently
+
+`model` and `context_window.context_window_size` on tool, permission and Stop events (CLI 2.1.345+);
+`attachments` on `UserPromptSubmit` (CLI 2.1.348+).
+
 ## Hook Types
 
 | Type | Description |
@@ -55,6 +80,8 @@ A `matcher` with a hyphenated identifier (e.g. an agent `code-reviewer`, a tool 
 | `command` | Executes a bash script (deterministic, fast) |
 | `prompt` | Evaluated via a Haiku LLM (contextual, intelligent) - for `Stop`, `SubagentStop`, `PreToolUse` |
 | `http` | Sends a JSON POST to a URL (external webhook) - CLI 2.1.70+ |
+| `mcp_tool` | Calls a tool of a connected MCP server |
+| `agent` | Evaluated by a sub-agent |
 
 ## Hook Properties
 
@@ -62,7 +89,7 @@ A `matcher` with a hyphenated identifier (e.g. an agent `code-reviewer`, a tool 
 |-----------|-------------|
 | `async` | `true` to run in the background without blocking (CLI 2.1.70+) |
 | `timeout` | Timeout in **seconds** (not milliseconds: measured, `timeout: 3` lets a 1 s hook finish and `timeout: 2` cuts a 4 s one). A `PreToolUse` guard that times out **does not block** unless it carries `onFailure: "block"` (below). Give blocking guards a wide budget either way (the foundation uses 30 s, 1800 s for test/CI gates): without `block` a cut guard is a silent bypass, with it a cut guard refuses a legitimate call. `tests/settings-guards.bats` enforces both. Not enforced on `async: true` command hooks |
-| `onFailure` | `"block"` or `"continue"` (default), on `command` and `http` hooks, Claude Code **2.1.295+**. With `"block"`, a hook that cannot start, times out, exits with a code other than 0 or 2, or returns invalid JSON blocks the action instead of letting it through; no effect on `async`, `Stop` and `SubagentStop` hooks. Every foundation `PreToolUse` guard carries `"block"`, so a guard that crashes, is cut or is missing fails closed, except the zsh PIPESTATUS guard: a correctness check, it carries an explicit `"continue"` so its failure never refuses every Bash call (`tests/settings-guards.bats` lists the exceptions); its deliberate fail-open paths (no `jq`, a missing policy core) exit 0 and are unchanged. An older CLI ignores the field (measured on 2.1.292). ⚠️ Any other value (`"ignore"`, which pre-#587 installs carry) on one `PreToolUse` hook **silently disables every `PreToolUse` guard** (measured 2026-10-17 on 2.1.302); `claude-base doctor` reports it as `hook-onfailure-invalid` |
+| `onFailure` | `"block"` or `"continue"` (default), on `command` and `http` hooks, Claude Code **2.1.295+** (`mcp_tool` hooks: 2.1.328+). With `"block"`, a hook that cannot start, times out, exits with a code other than 0 or 2, or returns invalid JSON blocks the action instead of letting it through; no effect on `async`, `Stop` and `SubagentStop` hooks. Every foundation `PreToolUse` guard carries `"block"`, so a guard that crashes, is cut or is missing fails closed, except the zsh PIPESTATUS guard: a correctness check, it carries an explicit `"continue"` so its failure never refuses every Bash call (`tests/settings-guards.bats` lists the exceptions); its deliberate fail-open paths (no `jq`, a missing policy core) exit 0 and are unchanged. An older CLI ignores the field (measured on 2.1.292). ⚠️ Any other value (`"ignore"`, which pre-#587 installs carry) on one `PreToolUse` hook **silently disables every `PreToolUse` guard** (measured 2026-10-17 on 2.1.302); `claude-base doctor` reports it as `hook-onfailure-invalid` |
 | `if` | Activation condition using permission rules syntax (CLI 2.1.90+) |
 | `additionalContext` | Additional context string injected into the PreToolUse hook (CLI 2.1.110+) |
 
@@ -94,10 +121,10 @@ The exact retry bound and the failure-classification heuristics are tuned upstre
 | **Pre-commit tests** | PreToolUse (Bash git commit) | Runs the stack's test suite (npm/pytest/go) before a commit and **blocks (exit 2) on failure**; npm's `npm init -y` placeholder test script (always exits 1, no pretest/posttest) is skipped with a notice, not run, and the pytest / go test checks still run; detects/repairs Husky if needed. npm runs on the **project's own Node**: through `mise exec` when mise and a `mise.toml` / `.mise.toml` / `.tool-versions` are present (falling back, with a notice, if mise refuses an untrusted config); if the Node it can reach is still below `engines.node`, the npm suite is **skipped with the reason**, never run on the wrong runtime (`scripts/hooks/_node-runtime.sh`). Disable with `SKIP_PRE_COMMIT_TESTS=1` set in the environment Claude Code runs in (a prefix on the command does not reach the hook) (`scripts/hooks/pre-commit-tests.sh`) |
 | **Local pre-push CI** | PreToolUse (Bash git push) | Lint + type-check + tests before push; npm's placeholder test script is skipped with a notice, and a package.json holding only that placeholder does not stop the Python / Go checks. npm runs on the project's own Node (mise, `engines.node`), as for the pre-commit tests above (`scripts/hooks/_node-runtime.sh`). It checks the session's directory only: a push that may leave from elsewhere (a `cd OTHER` or `pushd` step before it, `git -C OTHER push`, `--git-dir`, `GIT_DIR`) is not checked here, with a notice (a `cd` scoped to a subshell, a `$(...)` or a `cd sub … cd ..` round trip counts as leaving too); that repository's own hooks and CI check it, and the hook never runs code a command points it to before the command is approved. Disable with `SKIP_PRE_PUSH_CI=1` set in the environment Claude Code runs in (`scripts/hooks/pre-push-ci.sh`) |
 | **Pre-deploy build** | PreToolUse (Bash deploy) | Runs the production build (`npm run build` / `go build`) before a deploy command and **blocks (exit 2) on failure** — including a broken Go build. Disable with `SKIP_PRE_DEPLOY_BUILD=1` (`scripts/hooks/pre-deploy-build.sh`) |
-| **Destructive ops guard** | PreToolUse (Bash) | Blocks destructive DB/filesystem ops — DROP/TRUNCATE, an unscoped `DELETE FROM` (no WHERE), wiping an uploads/media/storage tree, `prisma migrate reset`. Disable with `SKIP_DESTRUCTIVE_CHECK=1` (`scripts/hooks/destructive-ops.sh`) |
-| **Command validator** | PreToolUse (Bash) | Validates commands against 9 risk categories (fork bombs, pipe-to-shell, disk destruction, privilege escalation, deleting a whole home directory whether spelled as a path, `~` or `$HOME`, **`git --no-verify` / `commit -n` gate-bypass**, etc.). Disable all with `SKIP_COMMAND_VALIDATOR=1`, or just the no-verify block with `SKIP_NO_VERIFY_CHECK=1` |
+| **Destructive ops guard** | PreToolUse + PreSkillShellCommand (Bash) | Blocks destructive DB/filesystem ops — DROP/TRUNCATE, an unscoped `DELETE FROM` (no WHERE), wiping an uploads/media/storage tree, `prisma migrate reset`. Disable with `SKIP_DESTRUCTIVE_CHECK=1` (`scripts/hooks/destructive-ops.sh`) |
+| **Command validator** | PreToolUse + PreSkillShellCommand (Bash) | Validates commands against 9 risk categories (fork bombs, pipe-to-shell, disk destruction, privilege escalation, deleting a whole home directory whether spelled as a path, `~` or `$HOME`, **`git --no-verify` / `commit -n` gate-bypass**, etc.). Disable all with `SKIP_COMMAND_VALIDATOR=1`, or just the no-verify block with `SKIP_NO_VERIFY_CHECK=1` |
 | **Config protection** | PreToolUse (Edit/Write/MultiEdit) | Blocks modifying an *existing* linter/formatter config (`.eslintrc*`, `eslint.config.*`, `.prettierrc*`, `biome.json`, `ruff.toml`, `.markdownlint.*`) so a failing check is fixed in the code, not silenced. Creating a config is allowed; `pyproject.toml`/`tsconfig.json` and test fixtures are exempt. Disable with `SKIP_CONFIG_PROTECTION=1` |
-| **Bash-write guard** | PreToolUse (Bash) | The Bash-side complement to the guards above: blocks a Bash write (`>`, `>>`, `tee`, `sed -i`) whose target is an *existing* lint/format config, an *existing* secrets file (`.env`, `*.pem`, `*.key`, `credentials`, …), a *tracked* repo file while on `main`/`master`, or the personal lessons store `~/.claude/rules/lessons.md`, existing or not (resolved through `~`/`$HOME`, a preceding `cd`, or a copy into its directory, since a shell write cannot be measured against the store's budget before it runs — use Edit/Write; an interpreter's write is not seen) — closing the gap where a write routed through Bash escaped config-protection/secret-scan/main-branch-guard. New files, temp paths and `/dev/*` pass. Shares the config set via `_sensitive-paths.sh`. Disable with `SKIP_BASH_WRITE_GUARD=1` (or `ALLOW_MAIN_EDIT=1` for the on-main case) |
+| **Bash-write guard** | PreToolUse + PreSkillShellCommand (Bash) | The Bash-side complement to the guards above: blocks a Bash write (`>`, `>>`, `tee`, `sed -i`) whose target is an *existing* lint/format config, an *existing* secrets file (`.env`, `*.pem`, `*.key`, `credentials`, …), a *tracked* repo file while on `main`/`master`, or the personal lessons store `~/.claude/rules/lessons.md`, existing or not (resolved through `~`/`$HOME`, a preceding `cd`, or a copy into its directory, since a shell write cannot be measured against the store's budget before it runs — use Edit/Write; an interpreter's write is not seen) — closing the gap where a write routed through Bash escaped config-protection/secret-scan/main-branch-guard. New files, temp paths and `/dev/*` pass. Shares the config set via `_sensitive-paths.sh`. Disable with `SKIP_BASH_WRITE_GUARD=1` (or `ALLOW_MAIN_EDIT=1` for the on-main case) |
 | **Lessons budget guard** | PreToolUse (Edit/Write/MultiEdit) | Refuses (exit 2) a write that takes the personal lessons store `~/.claude/rules/lessons.md` — loaded into every session — over `LESSONS_BUDGET` bytes (default 4000, the same resolution as `prune-check`, via `_lessons-store.sh`) **and** makes it grow: an over-budget capture must consolidate first (merge or drop a lesson). A write that keeps the size or shrinks it always passes, so a store already over budget can be pruned one edit at a time; a `(seen N times)` bump is growth like any other write. A recurrence goes to the history register `~/.claude/lessons-history.md`, outside `rules/`, never loaded and never measured. The store's size is `wc -c`; the change is computed from the payload (Write content; Edit with `replace_all`, an `old_string` not found literally counted as applied once; MultiEdit in sequence). Path-scoped `lessons-*.md` files carry no budget. Fails open without `jq` or on an invalid budget. Disable with `SKIP_LESSONS_BUDGET_GUARD=1` |
 | **zsh PIPESTATUS guard** | PreToolUse (Bash) | Blocks a command that reads `PIPESTATUS` when the Bash tool runs it under zsh (`CLAUDE_CODE_SHELL`, else `SHELL`): zsh has no such array and expands it to an empty string with no error, so a failed pipe stage reads as success. The message points to zsh's `${pipestatus[1]}` (1-indexed), `bash -c '…'` or `set -o pipefail`. Only an expansion zsh performs counts: single quotes, `\$`, the bare word, comments and a quoted-delimiter heredoc body (`<<'EOF'`, writing a script) pass. Silent when the shell is bash. Fails open (`onFailure: "continue"`): a crash or a missing script lets the call through. Disable with `SKIP_ZSH_PIPESTATUS_GUARD=1` (`scripts/hooks/zsh-pipestatus-guard.sh`) |
 | **Auto-format TS/JS** | PostToolUse (Edit/Write) | Prettier on TS/JS files |
