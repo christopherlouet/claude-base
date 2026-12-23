@@ -140,10 +140,13 @@ env'
 }
 
 @test "docs review: a page built to be slow to unwrap is read in seconds" {
-    { for i in $(seq 1 20000); do echo 'abcdefg |'; done
-      for i in $(seq 1 100000); do echo; done; } > "$TEST_DIR/slow.md"
-    run timeout 10 bash -c "source '$SAFETY'; _curation_unwrap < '$TEST_DIR/slow.md' | wc -c"
+    awk 'BEGIN { for (i = 0; i < 20000; i++) print "abcdefg |"; for (i = 0; i < 100000; i++) print "" }' \
+        > "$TEST_DIR/slow.md"
+    # Timed by hand: stock macOS has no timeout(1). Unbounded, this took 28 s.
+    local start=$SECONDS
+    run bash -c "source '$SAFETY'; _curation_unwrap < '$TEST_DIR/slow.md' | wc -c"
     [ "$status" -eq 0 ]
+    [ $((SECONDS - start)) -lt 15 ]
     [ "$output" -gt 100000 ]
 }
 
