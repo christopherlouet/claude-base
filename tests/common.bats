@@ -569,13 +569,13 @@ EOF2
     local m
     # %s = the matcher member of the PreSkillShellCommand entry.
     local tpl='{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"command":"bash scripts/hooks/command-validator.sh","onFailure":"block"}]}],"PreSkillShellCommand":[{%s"hooks":[{"command":"bash scripts/hooks/command-validator.sh","onFailure":"block"}]}]}}'
-    for m in '"matcher":"Edit|Write",' '"matcher":"BashOutput",'; do
+    for m in '"matcher":"Edit|Write",' '"matcher":"BashOutput",' '"matcher":"Bas",' '"matcher":"^Edit",'; do
         # shellcheck disable=SC2059  # the template is the format
         printf "$tpl" "$m" > "$TEST_DIR/.claude/settings.json"
         run detect_security_drift "$TEST_DIR"
         [[ "$output" == *"hook-skill-shell: command-validator.sh "* ]] || { echo "missed: $m" >&2; return 1; }
     done
-    for m in '' '"matcher":"",' '"matcher":"*",' '"matcher":"Bash|PowerShell",' '"matcher":"Bash.*",'; do
+    for m in '' '"matcher":"",' '"matcher":"*",' '"matcher":"Bash|PowerShell",' '"matcher":"Bash.*",' '"matcher":"Bash, PowerShell",' '"matcher":"PowerShell | Bash",' '"matcher":"^Ba",'; do
         # shellcheck disable=SC2059
         printf "$tpl" "$m" > "$TEST_DIR/.claude/settings.json"
         run detect_security_drift "$TEST_DIR"

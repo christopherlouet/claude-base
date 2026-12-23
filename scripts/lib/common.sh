@@ -1237,11 +1237,16 @@ detect_security_drift() {
         # Shell a skill injects as it loads fires PreSkillShellCommand (Claude
         # Code 2.1.332+), never PreToolUse: a guard wired on PreToolUse alone is
         # not called for it (measured 2026-12-22 on 2.1.356).
-        # An entry counts only if its matcher (anchored regex) covers Bash.
+        # An entry counts only if its matcher covers Bash, by Claude Code's rules:
+        # plain names are an exact list split on | or a comma, anything else is an
+        # unanchored regex.
         local gaps
         gaps=$(jq -r '
             def bash: (.matcher // "") as $m
-                | $m == "" or $m == "*" or (try ("Bash" | test("^(?:" + $m + ")$")) catch false);
+                | if $m == "" or $m == "*" then true
+                  elif ($m | test("^[A-Za-z0-9_, |-]+$"))
+                  then ($m | split("[|,]"; null) | map(gsub("^ +| +$"; "")) | index("Bash") != null)
+                  else (try ($m as $re | "Bash" | test($re)) catch false) end;
             def guards($e): [.hooks[$e][]? | select(bash) | (.hooks // [])[] | (.command // "")
                 | capture("scripts/hooks/(?<s>(command-validator|destructive-ops|bash-write-guard)\\.sh)").s];
             (guards("PreToolUse") - guards("PreSkillShellCommand")) | unique | join(", ")' "$settings" 2>/dev/null || true)
