@@ -13,6 +13,8 @@
 # license change (all via trust-score.sh) and content-DRIFT (the repo's current
 # good ref has moved beyond our pinnedRef → a newer version exists). gh failures
 # are fail-safe: the target becomes an "error" finding, the run still completes.
+# A tag pin whose tag no longer names the commit recorded in tag-commits.json
+# (beside the registry) is a "tag-moved" finding, never re-pinned by itself (#730).
 #
 # It ALSO consistency-checks the graduatable watch-list (awaiting-vendors.json):
 # each entry's currentBest prose carries a license stance ("unlicensed" / a named
@@ -79,6 +81,9 @@ command -v jq >/dev/null 2>&1 || { echo "[ERROR] jq is required" >&2; exit 2; }
 # memory the sustained-collapse / license-change detectors need (a single noisy
 # reading must never alarm; only a SUSTAINED signal does — spec edge case).
 [ -n "$STATE_FILE" ] || STATE_FILE="$(dirname "$REGISTRY")/watch-state.json"
+
+# The commit each pinned tag named when it was reviewed (#730).
+TAG_COMMITS="$(dirname "$REGISTRY")/tag-commits.json"
 
 # Collapse drop threshold (percent below the reference popularity). Read from the
 # thresholds file with a documented default so a config typo never silently
@@ -230,7 +235,7 @@ collect_targets() {
 # no release in the first page stays UNRESOLVED rather than crossing families.
 resolve_current_ref() {
     local repo="$1" pinned="$2"
-    if [[ "$pinned" =~ ^[0-9a-f]{40}$ ]]; then
+    if curation_is_sha "$pinned"; then
         curation_gh_api "repos/$repo/commits/HEAD" 2>/dev/null | jq -r '.sha // empty'
         return
     fi
@@ -455,6 +460,25 @@ watch_one() {
         fi
     fi
 
+    # A tag pin is only as good as the commit behind it (#730): compare the commit
+    # the tag names now with the one recorded at review time. A pin with no
+    # record (or a tag-commits.json nobody can read) cannot be checked, and is
+    # treated like a tag that could not be read: never as an unmoved one.
+    local recorded="" moved_to="" tag_state="" rc
+    if ! curation_is_sha "$pinned"; then
+        recorded=$(curation_recorded_commit "$TAG_COMMITS" "$repo" "$pinned")
+        if [ -z "$recorded" ]; then
+            tag_state="tag-unrecorded"
+        else
+            moved_to=$(curation_tag_commit "$repo" "$pinned"); rc=$?
+            case "$rc" in
+                0) [ "$moved_to" = "$recorded" ] && moved_to="" || tag_state="tag-moved" ;;
+                3) tag_state="tag-gone" ;;
+                *) tag_state="tag-unreadable" ;;
+            esac
+        fi
+    fi
+
     # Classify. Only things that need a NEW action are surfaced (see the digest
     # filter): a hard-failing verdict is "rot"; an outdated pin is "drift". A soft
     # "flag" with no drift (e.g. a repo that simply has no license) is a STANDING,
@@ -462,9 +486,16 @@ watch_one() {
     # run (that would be perpetual noise). Detecting a CHANGE to a soft signal
     # (license removed, popularity collapse) is state-based → Slice 3b.
     #   rot/error → propose-only (digest); drift+pass → re-pin (auto-draftable in 3b).
+    # A moved or deleted tag comes first: whoever moved it may also have cut the
+    # newer release, so no re-pin of that repo is automatic. A tag that could not
+    # be checked holds the re-pin too, as an error — but never hides a rot.
     local type action
-    if [ "$verdict" = "fail" ]; then
+    if [ "$tag_state" = "tag-moved" ] || [ "$tag_state" = "tag-gone" ]; then
+        type="tag-moved"; action="propose"
+    elif [ "$verdict" = "fail" ]; then
         type="rot"; action="propose"
+    elif [ -n "$tag_state" ]; then
+        type="error"; action="propose"
     elif [ "$drift" = "true" ]; then
         type="drift"; action=$([ "$verdict" = "pass" ] && echo "re-pin" || echo "propose")
     elif [ "$verdict" = "flag" ]; then
@@ -477,11 +508,18 @@ watch_one() {
         --arg pinned "$pinned" --arg current "${current:-}" \
         --arg type "$type" --arg drift "$drift" --arg action "$action" \
         --arg forSkills "$for_skills" \
+        --arg recorded "$recorded" --arg movedTo "$moved_to" --arg tagState "$tag_state" \
         '{subject:.repo, track:.track, pinnedRef:$pinned,
           currentRef:(if $current=="" then null else $current end),
           drift:($drift=="true"), type:$type, verdict:.verdict, reasons:.reasons,
           forSkills:(if $forSkills=="" then null else $forSkills end),
-          stars:.stars, license:.license, ageDays:.ageDays, proposedAction:$action}'
+          stars:.stars, license:.license, ageDays:.ageDays, proposedAction:$action}
+         + (if $recorded == "" then {} else {pinnedCommit:$recorded} end)
+         + (if $tagState == "" then {} else {tagState:$tagState} end)
+         + (if $tagState == "tag-moved" then {movedTo:$movedTo} else {} end)
+         | if .tagState
+           then .reasons = [.tagState] + (.reasons - ["clean"]) else . end
+         | if .type == "error" then .verdict = "error" else . end'
 }
 
 # apply_state <finding> <priorSubjectState|null> — fold cross-run state into a
@@ -600,15 +638,18 @@ new_state=$(jq -cn --arg now "$NOW" --argjson subj "$new_subjects" \
 # the operator; "clean" and standing "flag" conditions are counted but not
 # re-alarmed each run (no-noise contract).
 counts=$(printf '%s' "$findings" | jq -c 'group_by(.type) | map({(.[0].type): length}) | add // {}')
-surfaced=$(printf '%s' "$findings" | jq -c '[.[] | select(.type == "rot" or .type == "drift" or .type == "error" or .type == "collapse" or .type == "license" or .type == "license-note")]')
+surfaced=$(printf '%s' "$findings" | jq -c '[.[] | select(.type == "rot" or .type == "drift" or .type == "tag-moved" or .type == "error" or .type == "collapse" or .type == "license" or .type == "license-note")]')
 n_surfaced=$(printf '%s' "$surfaced" | jq 'length')
 
+unrecorded=$(printf '%s' "$findings" | jq -c '[.[] | select(.tagState == "tag-unrecorded") | "\(.subject)@\(.pinnedRef)"]')
+
 digest=$(jq -cn \
+    --argjson unrecorded "$unrecorded" \
     --arg generatedAt "$NOW" --argjson targets "$n_targets" \
     --argjson watchlist "${n_watchlist:-0}" \
     --argjson counts "$counts" --argjson findings "$surfaced" \
     '{generatedAt:$generatedAt, scope:{targets:$targets, watchlist:$watchlist},
-      counts:$counts, findingCount:($findings|length), findings:$findings}')
+      counts:$counts, findingCount:($findings|length), findings:$findings, unrecordedTags:$unrecorded}')
 
 # The #458 open-PR lock, as reported by emit_repin_pr (empty when the lock was
 # not consulted: no --emit-pr, --dry-run, or no re-pin finding to emit).
@@ -654,12 +695,35 @@ _lock_is_stale() {
     esac
 }
 
+# render_unrecorded_tags — tag pins nobody can check for a moved tag. The
+# validator refuses them; this says it where the nightly result is read.
+render_unrecorded_tags() {
+    [ "$unrecorded" != "[]" ] || return 0
+    printf -- '- Tag pins **not checked** for a moved tag, and not re-pinned: no commit readable in `tag-commits.json` for %s\n\n' \
+        "$(printf '%s' "$unrecorded" | jq -r 'map("`\(.)`") | join(", ")')"
+}
+
+# render_moved_tags — the pinned tags that name other code than the one reviewed,
+# and how to settle each. Repeated every night until someone does.
+render_moved_tags() {
+    printf '%s' "$surfaced" | jq -e 'any(.[]; .type == "tag-moved")' >/dev/null 2>&1 || return 0
+    printf '\n## Tags moved upstream\n\n'
+    printf 'The reviewed code is the recorded commit; the tag no longer names it. No re-pin of these repos is automatic. Read what changed and screen the new commit (`bash scripts/lib/curation-safety.sh <owner/repo> <commit>`, then with `--docs`). To accept it, write that commit in `.claude/curation/tag-commits.json`; otherwise remove the recommendation (pinning the recorded commit is no way out: a commit pin follows the default branch).\n\n'
+    printf '%s' "$surfaced" | jq -r '.[] | select(.type == "tag-moved")
+        | "- **\(.subject)** `\(.pinnedRef)`: `\(.pinnedCommit)` → "
+          + (if .movedTo then "`\(.movedTo)` ([compare](https://github.com/\(.subject)/compare/\(.pinnedCommit)...\(.movedTo)))"
+             else "tag deleted upstream" end)
+          + ((.reasons - ["tag-moved", "tag-gone"]) as $r
+             | if ($r | length) > 0 then "; also: " + ($r | map("`\(.)`") | join(", ")) else "" end)'
+}
+
 # render_markdown — the human-readable digest (also the issue body). Defined here
 # so the emission step below can reuse it before the file-persistence step runs.
 render_markdown() {
     printf '# Curation digest — %s\n\n' "$NOW"
     printf -- '- Targets scored: **%s**\n- Findings: **%s**\n\n' "$n_targets" "$n_surfaced"
     render_lock_notice
+    render_unrecorded_tags
     if [ "$n_surfaced" -eq 0 ]; then
         printf 'No rot or drift detected. lastVerified refreshed.\n'
         return
@@ -669,6 +733,7 @@ render_markdown() {
     printf '%s' "$surfaced" | jq -r 'def esc: tostring | gsub("\\|"; "\\|");
         .[] |
         "| \(.subject|esc) | \((.forSkills // "—")|esc) | \(.type|esc) | \(.verdict|esc) | \(.pinnedRef|esc) | \((.currentRef // "?")|esc) | \(.proposedAction|esc) |"'
+    render_moved_tags
     render_held_repins "$REPIN_HELD"
 }
 
@@ -696,9 +761,9 @@ if [ "$DRY_RUN" = false ]; then
         DELIVERY_PR=$(printf '%s' "$repin_summary" | jq -r '
             def unscreened: [.safety.reasons[]?] as $r | ($r | length) > 0
                 and all($r[]; IN("content-unfetchable","doc-unreadable","scan-error","scan-blind","screen-output-invalid","archive-unreadable",
-                    "pages-unlistable","pages-unread","detail-lost","screen-emit-failed","docs-review-failed"));
+                    "tag-unresolved","pages-unlistable","pages-unread","detail-lost","screen-emit-failed","docs-review-failed"));
             if (.drafted | length) > 0 then "ok"
-            elif (.skipped // "") | IN("no-git","no-repo","dirty-tree","branch","no-commit","push","pr-create","no-changes") then "failed"
+            elif (.skipped // "") | IN("no-git","no-repo","dirty-tree","branch","no-commit","push","pr-create","no-changes","tag-commit") then "failed"
             elif any(.demoted[]?; unscreened) then "failed"
             else "none" end' 2>/dev/null) || DELIVERY_PR=failed
         [ -n "$DELIVERY_PR" ] || DELIVERY_PR=failed
@@ -753,11 +818,13 @@ merged=$(printf '%s' "$digest" | jq -c --arg i "$DELIVERY_ISSUE" --arg p "$DELIV
 
 # Idempotent lastVerified update — only records whose repo was ACTUALLY verified
 # this run (verdict != error) are stamped; a gh-errored target keeps its old
-# date so "verified" never lies about a repo we could not reach. The temp file
+# date so "verified" never lies about a repo we could not reach, nor about a tag
+# that moved, is gone or could not be read. The temp file
 # is created in the registry's own directory so the mv is an atomic same-fs
 # rename. Skipped under --dry-run.
 if [ "$DRY_RUN" = false ]; then
-    scored_ok=$(printf '%s' "$findings" | jq -c '[.[] | select(.verdict != "error") | .subject] | unique')
+    scored_ok=$(printf '%s' "$findings" | jq -c '([.[] | select(.verdict == "error" or .tagState) | .subject]) as $no
+        | [.[].subject] - $no | unique')
     reg_dir=$(dirname "$REGISTRY")
     if tmp=$(mktemp "$reg_dir/.registry.XXXXXX" 2>/dev/null) \
         && jq --arg now "$NOW" --argjson ok "$scored_ok" \

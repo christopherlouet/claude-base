@@ -96,6 +96,36 @@ curation_gh_api() {
     return 1
 }
 
+# curation_is_sha <ref> — a full commit SHA: it names its commit by itself, where a
+# tag only names whatever its owner points it at (#730).
+curation_is_sha() { [[ "$1" =~ ^[0-9a-f]{40}$ ]]; }
+
+# curation_tag_commit <owner/repo> <tag> — the commit the tag names upstream now.
+# Asked as refs/tags/<tag>, so that a branch of the same name never answers; an
+# annotated tag gives its commit, not the tag object. Echoes 40 hex, or nothing:
+#   status 3 = the repo answers and has no such tag (deleted or renamed);
+#   status 1 = could not tell (outage, odd answer) — never "unchanged".
+curation_tag_commit() {
+    local repo="$1" tag="$2" uri sha refs
+    uri=$(curation_uri "refs/tags/$tag") || return 1
+    sha=$(curation_gh_api "repos/$repo/commits/$uri" 2>/dev/null | jq -r '.sha // empty' 2>/dev/null)
+    if curation_is_sha "$sha"; then printf '%s\n' "$sha"; return 0; fi
+    # A prefix search: it answers [] for an unknown tag, where the call above
+    # fails the same way for a missing tag and for an outage.
+    uri=$(curation_path_uri "tags/$tag") || return 1
+    refs=$(curation_gh_api "repos/$repo/git/matching-refs/$uri" 2>/dev/null) || return 1
+    printf '%s' "$refs" | jq -e --arg r "refs/tags/$tag" \
+        'type == "array" and all(.[]; (.ref | type) == "string" and .ref != $r)' >/dev/null 2>&1 || return 1
+    return 3
+}
+
+# curation_recorded_commit <tag-commits.json> <owner/repo> <tag> — the commit the
+# tag named when the pin was reviewed. Nothing when it is not recorded.
+curation_recorded_commit() {
+    jq -r --arg r "$2" --arg t "$3" \
+        'first(.pins[]? | select(.repo == $r and .ref == $t) | .commit) // empty' "$1" 2>/dev/null
+}
+
 # curation_b64decode — decode base64 from stdin, portable across GNU (`-d` /
 # `--decode`) and BSD/macOS (`-D`). GitHub wraps contents/readme bodies in
 # newlines, which all variants tolerate. The decoder's exit status is PROPAGATED

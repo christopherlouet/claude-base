@@ -190,3 +190,47 @@ now_ms() {
         echo $(( $(date +%s) * 1000 ))
     fi
 }
+
+# install_fake_tags — write $TEST_DIR/fakebin/tags.sh, sourced by a fake `gh`
+# whose fixtures are keyed by tag. The curation engine resolves a new tag to its
+# commit once and reads THAT (#730): fake_tag_commit answers the lookup with a
+# commit derived from the tag, and fake_untag turns it back into the tag in a
+# later path, so a fixture registered for a tag serves the reads of its commit.
+# A read by tag name still works here: tests/curation-tag-commits.bats forbids it.
+install_fake_tags() {
+    mkdir -p "$TEST_DIR/fakebin"
+    printf 'FAKE_TAG_MAP="%s/tag.map"\n' "$TEST_DIR" > "$TEST_DIR/fakebin/tags.sh"
+    cat >> "$TEST_DIR/fakebin/tags.sh" <<'FAKE'
+fake_tag_commit() { # <api path> — the commit body, or status 1 when not a tag lookup
+    case "$1" in */commits/refs%2Ftags%2F*) ;; *) return 1 ;; esac
+    local tag="${1##*/commits/refs%2Ftags%2F}" sha
+    sha="$(printf '%s' "$tag" | od -An -tx1 | tr -d ' \n')0000000000000000000000000000000000000000"
+    sha="${sha:0:40}"
+    printf '%s %s\n' "$sha" "$tag" >> "$FAKE_TAG_MAP"
+    printf '{"sha":"%s"}' "$sha"
+}
+fake_untag() { # <api path> — the path with every known commit back to its tag
+    local p="$1" sha tag
+    if [ -f "$FAKE_TAG_MAP" ]; then
+        while read -r sha tag; do p="${p//$sha/$tag}"; done < "$FAKE_TAG_MAP"
+    fi
+    printf '%s' "$p"
+}
+FAKE
+}
+
+# record_fake_tags <registry> <presets-dir> — a tag-commits.json beside the
+# registry holding, for every tag pinned there, the commit fake_tag_commit gives.
+record_fake_tags() {
+    local f repo ref body
+    . "$TEST_DIR/fakebin/tags.sh"
+    {
+        jq -r '.records[] | "\(.vendorId)\t\(.pinnedRef)"' "$1"
+        for f in "$2"/*.json; do
+            [ -f "$f" ] && jq -r '.recommendedVendorSkills[]? | "\(.url // .id)\t\(.pinnedRef)"' "$f"
+        done
+    } | sed 's#https://github.com/##' | while IFS=$'\t' read -r repo ref; do
+        body=$(fake_tag_commit "x/commits/refs%2Ftags%2F$(jq -rn --arg s "$ref" '$s|@uri')")
+        printf '%s' "$body" | jq -c --arg r "$(printf '%s' "$repo" | cut -d/ -f1-2)" --arg t "$ref" '{repo:$r, ref:$t, commit:.sha}'
+    done | jq -s '{version:"1.0.0", pins:unique}' > "$(dirname "$1")/tag-commits.json"
+}

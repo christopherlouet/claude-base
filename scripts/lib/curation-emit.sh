@@ -109,7 +109,37 @@ emit_issue() {
     return 0
 }
 
-# _repin_apply <registry> <presets-dir> <repoRoot> <newRef> <now> — re-pin every
+# _repin_record_commit <registry> <repoRoot> <newRef> <commit> — record, in
+# tag-commits.json beside the registry, the commit the new tag named when it was
+# screened (#730), in place of the repo's previous entry. A re-pin to a commit
+# only drops that entry. No file and nothing to record: nothing to do. Status 1
+# when it could not be written.
+_repin_record_commit() {
+    local file repo="$2" ref="$3" commit="$4" tmp src
+    file="$(dirname "$1")/tag-commits.json"
+    src='{"version":"1.0.0","pins":[]}'
+    if [ -f "$file" ]; then
+        src=$(cat "$file")
+    elif [ -z "$commit" ]; then
+        return 0
+    fi
+    if tmp=$(mktemp "${file%/*}/.tags.XXXXXX" 2>/dev/null) \
+        && printf '%s' "$src" | jq -e --arg r "$repo" --arg t "$ref" --arg c "$commit" \
+            '.pins |= ([.[] | select(.repo != $r)]
+                       + (if $c == "" then [] else [{repo:$r, ref:$t, commit:$c}] end) | sort_by(.repo))' \
+            > "$tmp" 2>/dev/null && mv "$tmp" "$file"; then
+        return 0
+    else
+        [ -n "${tmp:-}" ] && rm -f "$tmp"
+        curation_warn "could not record the commit of $repo@$ref in $file"
+        return 1
+    fi
+}
+
+# _repin_changes <old-file> <new-file> — do two JSON files differ in content?
+_repin_changes() { [ "$(jq -cS . "$1" 2>/dev/null)" != "$(jq -cS . "$2" 2>/dev/null)" ]; }
+
+# _repin_apply <registry> <presets-dir> <repoRoot> <newRef> <now> [<commit>] — re-pin every
 # registry record and preset recommendation whose repo-root matches, in place.
 # Marketplace plugins: a preset copy of a marketplace plugin carries a
 # NON-github url (e.g. claude.com/plugins/<x>) that no github repo-root can
@@ -124,8 +154,9 @@ emit_issue() {
 # Repin scope note: records are matched by repo-root, so every plugin of one
 # marketplace repo moves to the new ref together — result stays lockstep-
 # consistent and lands in a draft PR a maintainer reviews before merge.
+# Status 1 when the pins moved and the commit of the new tag was not recorded.
 _repin_apply() {
-    local registry="$1" presets_dir="$2" subj="$3" cur="$4" now="$5" tmp f
+    local registry="$1" presets_dir="$2" subj="$3" cur="$4" now="$5" tmp f changed=0
     # Marketplace keys of the subject's registry records (empty array when the
     # subject has none, or the registry is missing — github-only behaviour).
     local mkeys='[]'
@@ -146,6 +177,7 @@ _repin_apply() {
                 '.records |= map(if (.vendorId | split("/")[0:2] | join("/")) == $s
                                  then .pinnedRef = $ref | .lastVerified = $now else . end)' \
                 "$registry" > "$tmp" 2>/dev/null; then
+            _repin_changes "$registry" "$tmp" && changed=1
             mv "$tmp" "$registry"
         else
             [ -n "${tmp:-}" ] && rm -f "$tmp"
@@ -169,11 +201,15 @@ _repin_apply() {
                        or (is_mkt($u) and (($mk | index(mktkey($u))) != null))))
                    |= (.pinnedRef = $ref | .lastVerified = $now)' \
                 "$f" > "$tmp" 2>/dev/null; then
+            _repin_changes "$f" "$tmp" && changed=1
             mv "$tmp" "$f"
         else
             [ -n "${tmp:-}" ] && rm -f "$tmp"
         fi
     done
+    # Only for a pin that moved: a commit recorded alone would make a PR out of a
+    # drift that matches no record, and leave the pin in place without its own.
+    [ "$changed" -eq 0 ] || _repin_record_commit "$registry" "$subj" "$cur" "${6:-}"
 }
 
 # Vendor text (a path, a line, a tag) is quoted in a code span, with control and
@@ -218,10 +254,10 @@ render_held_repins() {
     [ "$(printf '%s' "$1" | jq 'length' 2>/dev/null || echo 0)" -gt 0 ] 2>/dev/null || return 0
     printf '\n## Re-pins held back\n\n'
     # shellcheck disable=SC2016  # Markdown code spans, not shell
-    printf 'The new version was not proposed in a PR. Read the reason, then either re-pin by hand (registry and presets, same ref) or leave the pin where it is. `docs-new-match` means that a dangerous-looking line appeared in a Markdown page since the pin in place; with `docs-old-pin-unread`, that pin could not be read in full and the line may have been there already. To list every matching line of a version: `bash scripts/lib/curation-safety.sh --docs <owner/repo> <ref>`.\n'
+    printf 'The new version was not proposed in a PR. Read the reason, then either re-pin by hand (registry and presets, same ref, and in `tag-commits.json` the commit named below: it is the one that was read, the tag may name another by now) or leave the pin where it is. `docs-new-match` means that a dangerous-looking line appeared in a Markdown page since the pin in place; with `docs-old-pin-unread`, that pin could not be read in full and the line may have been there already. To list every matching line of a version: `bash scripts/lib/curation-safety.sh --docs <owner/repo> <commit>`.\n'
     printf '%s' "$1" | jq -r "$_EMIT_JQ_DEFS"'
         (map(.safety.lines // []) | shared) as $per
-        | .[] | "\n**\(.subject)** \(.pinnedRef | quoted(80)) → \(.currentRef | quoted(80)): \((.safety.reasons // []) | join(", "))\n",
+        | .[] | "\n**\(.subject)** \(.pinnedRef | quoted(80)) → \(.currentRef | quoted(80))\(if .currentCommit then " at `\(.currentCommit)`" else "" end): \((.safety.reasons // []) | join(", "))\n",
             ((.safety.linesTotal // 0) as $t | (.safety.lines // []) | lines($per; $t))
     ' 2>/dev/null || printf 'The detail could not be rendered.\n'
 }
@@ -278,8 +314,8 @@ _repin_pr_body() {
     printf 'Automated re-pin of drifted vendor skills (curation engine, %s).\n\n' "$2"
     printf 'Each entry below re-passed the **trust scorer** AND the **pin-time safety screen** (EF-006).\n'
     printf 'The safety screen re-opens on every drift; any drift whose new content failed the screen was **demoted to propose-only** and is NOT in this PR.\n\n'
-    printf '| Subject | Old pin | New ref |\n|---|---|---|\n'
-    printf '%s' "$1" | jq -r '.[] | "| \(.subject) | \(.pinnedRef) | \(.currentRef) |"'
+    printf '| Subject | Old pin | New ref | Commit read |\n|---|---|---|---|\n'
+    printf '%s' "$1" | jq -r '.[] | "| \(.subject) | \(.pinnedRef) | \(.currentRef) | \(.currentCommit // .currentRef) |"'
     printf '\n### Markdown pages\n\n'
     printf 'The safety screen decides on the main document of each entry and on the files that can run code. The other Markdown pages, which an agent can also follow, were read with the same patterns. A matching line that is new since the old pin holds an entry back, so the lines below were **already in the pin** they replace.\n\n'
     _repin_docs_notes "${3:-}"
@@ -453,7 +489,7 @@ emit_repin_pr() {
 
     # Pin-time safety gate (T303): only a drift whose NEW ref passes the content
     # screen may auto-draft; the rest are demoted to propose-only.
-    local safe='[]' demoted='[]' notes='[]' screened='[]' f subj cur subp screen sv gate
+    local safe='[]' demoted='[]' notes='[]' screened='[]' f subj cur commit subp screen sv gate
     while IFS= read -r f; do
         [ -n "$f" ] || continue
         subj=$(printf '%s' "$f" | jq -r '.subject')
@@ -461,6 +497,16 @@ emit_repin_pr() {
         # Scope the screen to the skill's subpath(s) — a subpath skill in a big
         # monorepo must not be judged by the whole repo's exec surface (#384).
         subp=$(_subpaths_for_repo "$subj" "$registry" "$presets_dir")
+        # A new tag is resolved ONCE: what is screened, read and recorded is that
+        # commit, so a tag moved between two calls cannot slip in (#730).
+        if ! curation_is_sha "$cur"; then
+            if ! commit=$(curation_tag_commit "$subj" "$cur"); then
+                demoted=$(_repin_hold "$demoted" "$f" '{"verdict":"flag","reasons":["tag-unresolved"]}')
+                continue
+            fi
+            f=$(printf '%s' "$f" | jq -c --arg c "$commit" '. + {currentCommit:$c}')
+            cur="$commit"
+        fi
         screen=$(curation_safety_screen "$subj" "$cur" "$subp")
         # The screen always prints a verdict, but it can still die, or jq can be
         # missing: an unreadable output is a flag, and must not turn the demoted
@@ -483,8 +529,10 @@ emit_repin_pr() {
         subp=$(printf '%s' "$f" | jq -r '.subp')
         f=$(printf '%s' "$f" | jq -c '.f')
         subj=$(printf '%s' "$f" | jq -r '.subject')
-        cur=$(printf '%s' "$f" | jq -r '.currentRef')
-        gate=$(_repin_docs_gate "$subj" "$(printf '%s' "$f" | jq -r '.pinnedRef')" "$cur" "$subp")
+        cur=$(printf '%s' "$f" | jq -r '.currentCommit // .currentRef')
+        # The pin in place too, at the commit reviewed: by its name, a moved tag
+        # would pass its own new lines off as known.
+        gate=$(_repin_docs_gate "$subj" "$(printf '%s' "$f" | jq -r '.pinnedCommit // .pinnedRef')" "$cur" "$subp")
         printf '%s' "$gate" | jq -e '.hold | arrays' >/dev/null 2>&1 \
             || gate='{"hold":["docs-review-failed"],"lines":[]}'
         if [ "$(printf '%s' "$gate" | jq '.hold | length')" -gt 0 ]; then
@@ -531,7 +579,16 @@ emit_repin_pr() {
         [ -n "$f" ] || continue
         subj=$(printf '%s' "$f" | jq -r '.subject')
         cur=$(printf '%s' "$f" | jq -r '.currentRef')
-        _repin_apply "$registry" "$presets_dir" "$subj" "$cur" "$now"
+        if ! _repin_apply "$registry" "$presets_dir" "$subj" "$cur" "$now" \
+            "$(printf '%s' "$f" | jq -r '.currentCommit // empty')"; then
+            # Pins without their commit would open a PR its own validator refuses,
+            # which then locks every other re-pin. The tree was clean above, so
+            # this only drops the edits made in this loop.
+            git checkout -- "$(dirname "$registry")" "$presets_dir" >/dev/null 2>&1
+            _restore_branch
+            jq -cn --argjson d "$demoted" '{drafted:[], demoted:$d, skipped:"tag-commit"}'
+            return 0
+        fi
     done < <(printf '%s' "$safe" | jq -c '.[]')
 
     git add -A >/dev/null 2>&1
