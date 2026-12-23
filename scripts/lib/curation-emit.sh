@@ -175,13 +175,41 @@ _repin_apply() {
     done
 }
 
-# _repin_pr_body <safe-findings-json> <now> — the draft-PR description.
+# _repin_docs_notes <notes-json> — the PR section on the Markdown pages (#737):
+# one row per skill, then the matching lines. Paths and lines are the vendor's
+# text, so they go in a code span with control and format characters blanked and
+# every backtick replaced: they cannot open a link, a mention or HTML, nor write
+# an instruction outside the quote. Sixty lines at most, shared between the
+# skills: GitHub refuses a body over 65,536 characters, and the PR with it.
+_repin_docs_notes() {
+    printf '%s' "$1" | jq -er '
+        def quoted($n): gsub("[\\p{C}\\p{Zl}\\p{Zp}]"; " ") | gsub("`"; "\u0027")
+            | if length > $n then .[0:$n] + "…" else . end | "`" + . + "`";
+        if type != "array" or length == 0 then error("no notes") else . end
+        | ([60 / ([.[] | select((.findings | length) > 0)] | length | if . == 0 then 1 else . end) | floor, 1] | max) as $per
+        | "| Subject | Pages read | Lines matched | Not read |\n|---|---|---|---|",
+          (.[] | "| \(.subject) | \(.pagesRead) | \(.findingsTotal) | "
+               + (if (.gaps | length) == 0 then "—"
+                  else (.gaps | join(", ")) + (if .pagesUnread > 0 then " (\(.pagesUnread))" else "" end) end) + " |"),
+          (.[] | select((.findings | length) > 0)
+               | "\n**\(.subject)**\n",
+                 (.findings[0:$per][] | "- " + ("\(.path):\(.lineNumber)" | quoted(200)) + " \(.category): " + (.line | quoted(200))),
+                 (if .findingsTotal > ([(.findings | length), $per] | min)
+                  then "- … \(.findingsTotal - ([(.findings | length), $per] | min)) more, not shown" else empty end))
+    ' 2>/dev/null || printf 'The review of these pages is not available: read them before merging.\n'
+}
+
+# _repin_pr_body <safe-findings-json> <now> [<docs-notes-json>] — the draft-PR
+# description.
 _repin_pr_body() {
     printf 'Automated re-pin of drifted vendor skills (curation engine, %s).\n\n' "$2"
     printf 'Each entry below re-passed the **trust scorer** AND the **pin-time safety screen** (EF-006).\n'
     printf 'The safety screen re-opens on every drift; any drift whose new content failed the screen was **demoted to propose-only** and is NOT in this PR.\n\n'
     printf '| Subject | Old pin | New ref |\n|---|---|---|\n'
     printf '%s' "$1" | jq -r '.[] | "| \(.subject) | \(.pinnedRef) | \(.currentRef) |"'
+    printf '\n### Markdown pages\n\n'
+    printf 'The safety screen decides on the main document of each entry and on the files that can run code. The other Markdown pages, which an agent can also follow, were read with the same patterns. A line found there **did not block** the re-pin: read it below.\n\n'
+    _repin_docs_notes "${3:-}"
     printf '\n_Draft — a maintainer must review (re-confirm the safety screen) before merge._\n'
 }
 
@@ -352,7 +380,7 @@ emit_repin_pr() {
 
     # Pin-time safety gate (T303): only a drift whose NEW ref passes the content
     # screen may auto-draft; the rest are demoted to propose-only.
-    local safe='[]' demoted='[]' f subj cur screen sv
+    local safe='[]' demoted='[]' notes='[]' f subj cur screen sv docs
     while IFS= read -r f; do
         [ -n "$f" ] || continue
         subj=$(printf '%s' "$f" | jq -r '.subject')
@@ -369,6 +397,15 @@ emit_repin_pr() {
         sv=$(printf '%s' "$screen" | jq -r '.verdict')
         if [ "$sv" = "pass" ]; then
             safe=$(jq -cn --argjson a "$safe" --argjson f "$f" '$a + [$f]')
+            # The pages the verdict did not read, for the PR's reviewer. Never a
+            # reason to stop: a review that fails is written down as a gap.
+            docs=$(curation_docs_review "$subj" "$cur" "$subp" 2>/dev/null)
+            printf '%s' "$docs" | jq -e '.findings | arrays' >/dev/null 2>&1 \
+                || docs='{"pagesRead":0,"pagesUnread":0,"gaps":["review-failed"],"findings":[],"findingsTotal":0}'
+            # Through stdin, like `demoted` below: this carries finding detail.
+            notes=$( { printf '%s\n' "$notes"
+                       printf '%s' "$docs" | jq -c --arg s "$subj" '. + {subject: $s}'
+                     } | jq -cs '.[0] + [.[1]]')
         else
             # Keep the verdict, not the finding detail — nothing downstream renders
             # it — and accumulate through stdin, not argv: the screen now returns
@@ -447,7 +484,7 @@ emit_repin_pr() {
     fi
 
     local body_file; body_file=$(mktemp 2>/dev/null)
-    _repin_pr_body "$safe" "$now" > "$body_file"
+    _repin_pr_body "$safe" "$now" "$notes" > "$body_file"
     local repo; repo=$(_curation_gh_repo) || repo=""
     local args=(pr create)
     [ -n "$repo" ] && args+=(-R "$repo")

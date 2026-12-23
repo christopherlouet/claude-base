@@ -53,6 +53,14 @@
 # match" on a text bash itself can see characters in — the instrument, not the
 # text, was empty), screen-emit-failed (the verdict itself could not be rendered).
 #
+# What the verdict does NOT read (#737): any Markdown page other than the ONE main
+# document of the repo root, or of each subpath — `references/*.md`, and for a
+# repo pinned at its root the SKILL.md of every skill under it (14 of the 27
+# pinned entries on 2026-12-23). An agent can follow a command written there, so
+# curation_docs_review reads those pages too and REPORTS the matching lines to
+# the reviewer of a re-pin PR. It never flags: vendor docs quote their own
+# installer, and 8 of those 27 entries would have matched, none of them hostile.
+#
 # Subpath scoping: when a skill lives in a subpath of a monorepo (registry
 # vendorId / preset id like phaserjs/phaser/skills or coreyhaines31/.../cro),
 # pass the '+'-joined subpath(s) as the 3rd arg — the doc fetch AND the exec-
@@ -105,7 +113,11 @@
 #           any matched file's detail could not be fully recorded. reasons is
 #           "clean" on a pass.
 #   exit:   0 always (a verdict is always produced; failures become a flag).
+#       curation_docs_review <owner/repo> <ref> [<subpaths>]
+#   stdout: one JSON object {repo, ref, pagesRead, pagesUnread, gaps[],
+#           findings[], findingsTotal, detailComplete} — no verdict, by design.
 #   env:    CURATION_SAFETY_MAX_FILES — exec-surface file cap (default 250).
+#           CURATION_SAFETY_MAX_DOCS — Markdown pages one review reads (500).
 #           CURATION_SAFETY_ARCHIVE_MAX_MEMBERS — archive entries read in the
 #           whole run before archive-over-cap (2000); _MAX_BYTES — the bytes one
 #           archive may decompress to (16 MiB).
@@ -912,7 +924,7 @@ _curation_scan_archive() {
     return 0
 }
 
-# _curation_list_exec_surface <repo> <ref> [<subpaths>] [exec|json] — echo the
+# _curation_list_exec_surface <repo> <ref> [<subpaths>] [exec|json|docs] — echo the
 # candidate's executable-surface paths (one per line) from the recursive git
 # tree at <ref>: scripts, exec-bit files, Claude settings hook blocks
 # (settings*.json), MCP server configs (.mcp.json / mcp.json) and plugin
@@ -923,7 +935,8 @@ _curation_scan_archive() {
 # .yaml / .yml (any case) instead, whose shape the scan reads (#679), under
 # its own cap CURATION_SAFETY_MAX_JSON (default 250; over it the caller flags
 # json-surface-over-cap) — folders of locale or fixture JSON must not crowd
-# scripts out of the exec cap.
+# scripts out of the exec cap. With `docs`: the Markdown pages (.md, .mdx,
+# .markdown, any case), under CURATION_SAFETY_MAX_DOCS (default 500).
 #
 # The cap is a COST bound, not a safety judgement, so it must clear the real
 # surfaces we watch: the biggest carry 36-158 exec files, and the old cap of 25
@@ -940,6 +953,7 @@ _curation_list_exec_surface() {
     local repo="$1" ref="$2" subpaths="${3:-}" kind="${4:-exec}" api body
     local cap="${CURATION_SAFETY_MAX_FILES:-250}"
     [ "$kind" = "json" ] && cap="${CURATION_SAFETY_MAX_JSON:-250}"
+    [ "$kind" = "docs" ] && cap=$(_curation_cap CURATION_SAFETY_MAX_DOCS 500)
     api=$(_curation_trees_api "$repo" "$ref") || return 1
     body=$(curation_gh_api "$api" 2>/dev/null) || return 1
     # A response without a .tree array (e.g. an error object) is unusable.
@@ -953,7 +967,8 @@ _curation_list_exec_surface() {
             or (.mode == "100755")
             or (.path | split("/")[-1] | (test("^settings.*\\.json$") or test("^\\.?mcp\\.json$")
                 or test("^(hooks|plugin|marketplace)\\.json$")))) as $exec
-        | select(if $kind == "json" then ($exec | not) and (.path | test("\\.(json[c5]?|toml|ya?ml)$"; "i")) else $exec end)
+        | select(if $kind == "json" then ($exec | not) and (.path | test("\\.(json[c5]?|toml|ya?ml)$"; "i"))
+                 elif $kind == "docs" then (.path | test("\\.(mdx?|markdown)$"; "i")) else $exec end)
         | .path')
     # Subpath scoping (#384 fix): when the skill lives in subpath(s), keep ONLY
     # files under them — BEFORE the cap — so an unrelated big monorepo elsewhere
@@ -1247,6 +1262,74 @@ curation_safety_screen() {
     _curation_safety_emit "$repo" "$ref" "$verdict" "$scratch" "$detail_lost" "${out[@]}"
     [ -n "$scratch" ] && rm -rf "$scratch"
     return 0
+}
+
+# _curation_fetch_page <repo> <ref> <path> <file> — write one page's text to <file>,
+# which exists only when the whole page was read. The blobs API serves a page
+# over 1 MB, and answers for an empty one.
+_curation_fetch_page() {
+    { _curation_fetch_one "$1" "$2" "$3" || _curation_fetch_blob "$1" "$2" "$3"; } > "$4.part" \
+        && mv "$4.part" "$4"
+}
+
+# curation_docs_review <owner/repo> <ref> [<subpaths>] — read every Markdown page
+# of the skill with the screen's own patterns and report the matching lines, for
+# the human who reviews a re-pin (#737). NO verdict: the caller must not demote on
+# it. What it could not read is named in `gaps`, so that "nothing found" is never
+# said of pages nobody read: pages-unlistable (no tree), pages-list-truncated
+# (GitHub cut the tree), pages-over-cap, pages-unread (listed, not readable),
+# scan-error / scan-blind (as in the screen). The main document is read again:
+# one call more, and the count then means all the pages.
+curation_docs_review() {
+    local repo="$1" ref="$2" subpaths="${3:-}"
+    # reasons, scratch, detail_lost and cap_*: what _curation_screen_scan and
+    # _curation_safety_emit expect of their caller.
+    local reasons=() gaps=() detail_lost=0 scratch cap_n cap_w
+    local pages rc page r read=0 unread=0 out page_list=() pids=() i j
+    cap_n=$(_curation_cap CURATION_SAFETY_DETAIL_MAX 25)
+    cap_w=$(_curation_cap CURATION_SAFETY_LINE_MAX 240)
+    scratch=$(mktemp -d 2>/dev/null) || scratch=""
+
+    pages=$(_curation_list_exec_surface "$repo" "$ref" "$subpaths" docs); rc=$?
+    case "$rc" in
+        1) gaps+=("pages-unlistable") ;;
+        3) gaps+=("pages-list-truncated") ;;
+        4) gaps+=("pages-over-cap") ;;
+    esac
+    # Fetched eight at a time (one by one, 101 pages took two minutes), then
+    # scanned in order. A page counts as read only once its file is complete.
+    while IFS= read -r page; do
+        [ -n "$page" ] && page_list+=("$page")
+    done < <(printf '%s\n' "$pages")
+    [ -n "$scratch" ] || { unread=${#page_list[@]}; page_list=(); }
+    for ((i = 0; i < ${#page_list[@]}; i += 8)); do
+        pids=()
+        for ((j = i; j < i + 8 && j < ${#page_list[@]}; j++)); do
+            _curation_fetch_page "$repo" "$ref" "${page_list[$j]}" "$scratch/page.$j" &
+            pids+=("$!")
+        done
+        wait "${pids[@]}"
+        for ((j = i; j < i + 8 && j < ${#page_list[@]}; j++)); do
+            if [ -f "$scratch/page.$j" ]; then
+                read=$((read + 1))
+                _curation_screen_scan "${page_list[$j]}" < "$scratch/page.$j"
+                rm -f "$scratch/page.$j"
+            else
+                unread=$((unread + 1))
+            fi
+        done
+    done
+    [ "$unread" -eq 0 ] || gaps+=("pages-unread")
+    for r in scan-error scan-blind; do
+        case " ${reasons[*]+"${reasons[*]}"} " in *" $r "*) gaps+=("$r") ;; esac
+    done
+
+    out=$(_curation_safety_emit "$repo" "$ref" "" "$scratch" "$detail_lost" ${reasons[@]+"${reasons[@]}"})
+    [ -n "$scratch" ] && rm -rf "$scratch"
+    printf '%s' "$out" | jq -c --argjson read "$read" --argjson unread "$unread" '
+        {repo, ref, pagesRead:$read, pagesUnread:$unread,
+         gaps:($ARGS.positional + (if .verdict == "flag" then ["screen-emit-failed"] else [] end)),
+         findings, findingsTotal, detailComplete}' --args ${gaps[@]+"${gaps[@]}"}
 }
 
 # Detail caps: the verdict JSON rides downstream as a command-line argument, so
