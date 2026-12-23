@@ -620,6 +620,17 @@ EOF2
     [[ "$output" != *"hook-skill-shell"* ]]
 }
 
+@test "detect_security_drift: hooks the skill-shell check cannot read are a finding, not a pass" {
+    skip_if_no_jq
+    mkdir -p "$TEST_DIR/.claude" "$TEST_DIR/scripts/hooks"
+    : > "$TEST_DIR/scripts/hooks/command-validator.sh"
+    # A real gap, plus one entry whose matcher is not a string: jq stops on it.
+    printf '%s' '{"hooks":{"PreToolUse":[{"matcher":["Edit"],"hooks":[]},{"matcher":"Bash","hooks":[{"command":"bash scripts/hooks/command-validator.sh","onFailure":"block"}]}]}}' > "$TEST_DIR/.claude/settings.json"
+    run detect_security_drift "$TEST_DIR"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"hook-skill-shell: could not read the hooks"* ]]
+}
+
 @test "detect_security_drift: flags PreSkillShellCommand guards that carry no onFailure" {
     skip_if_no_jq
     mkdir -p "$TEST_DIR/.claude" "$TEST_DIR/scripts/hooks"
