@@ -12,18 +12,22 @@ This skill used to be an excerpt of Anton Babenko's terraform-skill. The upstrea
 
 | Skill | Publisher | Covers | Pin |
 |-------|-----------|--------|-----|
-| [`antonbabenko/terraform-skill`](https://github.com/antonbabenko/terraform-skill) | Anton Babenko (community, Apache-2.0) | Terraform **and OpenTofu**: modules, testing strategy, state, CI/CD, security scans, version management | `v1.17.1` |
+| [`antonbabenko/terraform-skill`](https://github.com/antonbabenko/terraform-skill) | Anton Babenko (community, Apache-2.0) | Terraform **and OpenTofu**: modules, testing strategy, state, CI/CD, security scans, version management | `v1.18.2` |
 | [`hashicorp/agent-skills`](https://github.com/hashicorp/agent-skills) `terraform/*` | HashiCorp (MPL-2.0) | Official style guide, `terraform test`, module refactoring, Stacks, search/import, policy; Packer image builders | `v1.0.0` |
 
 ```bash
 # Babenko — the depth, Terraform and OpenTofu (pinned release)
-git clone --depth 1 --branch v1.17.1 https://github.com/antonbabenko/terraform-skill ~/dev/vendor-skills/terraform-skill
-ln -s ~/dev/vendor-skills/terraform-skill/skills/terraform-skill ./.claude/skills/terraform-skill
+git clone --depth 1 --branch v1.18.2 https://github.com/antonbabenko/terraform-skill ~/dev/vendor-skills/terraform-skill
+if [ "$(git -C ~/dev/vendor-skills/terraform-skill rev-parse HEAD)" = f5a195992d84c8fb075b0176d666967cd07d2081 ]; then
+  ln -s ~/dev/vendor-skills/terraform-skill/skills/terraform-skill ./.claude/skills/terraform-skill
+else echo "STOP: not the reviewed commit (an older clone at this path, or a tag moved upstream)"; fi
 
 # HashiCorp — the skill folders you need, not the plugins (pinned release)
 git clone --depth 1 --branch v1.0.0 https://github.com/hashicorp/agent-skills ~/dev/vendor-skills/hashicorp
-ln -s ~/dev/vendor-skills/hashicorp/terraform/code-generation/skills/terraform-style-guide ./.claude/skills/terraform-style-guide
-ln -s ~/dev/vendor-skills/hashicorp/terraform/code-generation/skills/terraform-test ./.claude/skills/terraform-test
+if [ "$(git -C ~/dev/vendor-skills/hashicorp rev-parse HEAD)" = 146815e19decbb28252eebcf4125054e0a8783f1 ]; then
+  ln -s ~/dev/vendor-skills/hashicorp/terraform/code-generation/skills/terraform-style-guide ./.claude/skills/terraform-style-guide
+  ln -s ~/dev/vendor-skills/hashicorp/terraform/code-generation/skills/terraform-test ./.claude/skills/terraform-test
+else echo "STOP: not the reviewed commit (an older clone at this path, or a tag moved upstream)"; fi
 ```
 
 HashiCorp's Claude **plugins** (`terraform-code-generation`, `-module-generation`, `-policy-code`) also register an MCP server that runs the unpinned `hashicorp/terraform-mcp-server` Docker image with your `TFE_TOKEN`: install the skill folders unless you want that server.
