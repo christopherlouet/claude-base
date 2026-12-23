@@ -62,8 +62,9 @@ The three Bash safety guards are therefore wired on `PreSkillShellCommand` as we
 a hook — and they cover things no foundation hook does: `git reset --hard`, `git clean -fdx`,
 `git push --force`. Keep them. They are prefixes, though: the push rules need the flag right after
 `push` or `push origin`. The command validator refuses the rest: `-f`, `--force`, `--mirror` or a `+ref`
-wherever it sits in a `git push` (`--force-with-lease` passes). A push hidden in `bash -c "…"`, backticks, an
-alias or a variable still gets through. On the hosting side, a protected branch is what refuses
+wherever it sits in a `git push` (`--force-with-lease` passes). It guards
+against an accident, not an evasion: a push hidden in `bash -c "…"`, backticks, an alias, a variable
+or a script file still gets through, and an unquoted `echo git push -f` is refused. On the hosting side, a protected branch is what refuses
 every form.
 
 But **do not read coverage into a deny rule without checking its shape.** Measured on this

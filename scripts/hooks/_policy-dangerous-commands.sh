@@ -166,22 +166,24 @@ _pq_advance() {
 # in seven ways (2026-12-23). Text is not a command: a quoted PR body or grep
 # pattern naming one passes. Outside quotes, git may be any word, not only the
 # first: listing the prefixes that can precede it (timeout, xargs, find -exec…)
-# always missed one. The cost is `echo git push -f` being refused. A heredoc body may be a script (`bash <<EOF`), so
-# each of its lines is read as a command of its own.
+# always missed one. The cost is `echo git push -f` being refused.
+# A heredoc body is read only when a shell is on its opening line (`bash <<EOF`,
+# `cat <<EOF | sh`); elsewhere it is text, such as a commit message.
 # In an option cluster, what follows `o` is its value.
-# Backticks do not open a command: in agent commands they are Markdown in a
-# heredoc (all 3 false blocks over 1,130 real push commands, 2026-12-23).
-# Out of scope: `bash -c "…"`, aliases, variables.
+# This guards against an accident, not an evasion. Known to pass: `bash -c "…"`,
+# aliases, variables and other expansions ({+main,}, ${F:+--force}), a push
+# inside backticks, a script written by a heredoc then run, a `case` inside a
+# quoted "$(…)", and what follows a heredoc whose delimiter starts with a digit
+# or whose opening line leaves a quote open.
 _forced_push() {
   case "$1" in *git*push*) ;; *) return 1 ;; esac
-  # No shell command starts with {" : this is raw JSON, passed whole by a harness
-  # that could not parse it, with the command inside one quoted string. Match
-  # loosely there, an extra block beats a bypass.
-  case "$1" in
-    '{"'*)
-      grep -qE "git[^;&|]*push[^;&|]*[[:space:]\"'](--force|--m[a-z]*|-[a-np-zA-Z0-9]*f[a-zA-Z0-9]*|\+[^[:space:]]+)([^a-zA-Z0-9-]|\$)" <<<"$1"
-      [ $? -ne 1 ]; return $? ;;  # only "ran, no match" allows
-  esac
+  # A command starting with {" is raw JSON, passed whole by a harness that could
+  # not parse it, with the command inside one quoted string. Match loosely there,
+  # an extra block beats a bypass.
+  if [[ "$1" =~ ^\{[[:space:]]*\" ]]; then
+    grep -qE "git([^;&|]|>&|&>)*push([^;&|]|>&|&>)*([[:space:]\"']|\\\\[nt])(--force|--m[a-z]*|-[a-np-zA-Z0-9]*f[a-zA-Z0-9]*|\\+[^[:space:]]+)([^a-zA-Z0-9-]|\$)" <<<"$1"
+    [ $? -ne 1 ]; return $?  # only "ran, no match" allows
+  fi
   # awk's exit status is the verdict: 3 = forced. Any other failure (awk missing)
   # must not read as "not forced", so only 0 allows.
   # State per nesting level d: q quote, w word being read, has it started,
@@ -222,6 +224,8 @@ _forced_push() {
         if (q[d] == "a") { if (c == "\047") q[d] = ""; else add(c); continue }
         if (c == "$" && nx == "(") { add("Q"); open(); i++; continue }
         if (q[d] == "d") { if (c == "\"") q[d] = ""; else add(c); continue }
+        if (c == "`") { if (q[d] == "b") q[d] = ""; else { add("Q"); q[d] = "b" }; continue }
+        if (q[d] == "b" || (c == "$" && nx == "\"")) continue
         if (c == "$" && nx == "\047") { q[d] = "a"; has[d] = 1; i++; continue }
         if (c == "\047") { q[d] = "s"; has[d] = 1; continue }
         if (c == "\"") { q[d] = "d"; has[d] = 1; continue }
@@ -234,7 +238,8 @@ _forced_push() {
           if (!body && t !~ /^<<</ && match(t, /^<<-?[ \t]*[^ \t;|&<>()0-9][^ \t;|&<>()]*/)) {
             t = substr(t, 1, RLENGTH); i += RLENGTH - 1
             dash[++hn] = (t ~ /^<<-/); sub(/^<<-?[ \t]*/, "", t)
-            gsub(/["\047\\]/, "", t); delim[hn] = t; redir[d] = 0
+            gsub(/["\047\\]/, "", t); delim[hn] = t
+            code[hn] = (line ~ /(^|[^A-Za-z0-9_.-])(ba|z|da|k|s)?sh([^A-Za-z0-9_.-]|$)/); redir[d] = 0
           } else if (match(t, /^[<>&|]+/)) i += RLENGTH - 1
           continue
         }
@@ -257,6 +262,7 @@ _forced_push() {
       if (hd < hn && !cont) {
         t = $0; if (dash[hd + 1]) sub(/^\t+/, "", t)
         if (t == delim[hd + 1]) { if (inbody) endbody(); hd++; next }
+        if (!code[hd + 1]) next
         if (!inbody) { keep = base; base = d; open(); inbody = 1 }
         body = 1; more = scan($0); body = 0
         if (!more) endbody()

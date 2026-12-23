@@ -664,6 +664,8 @@ assert_allow() {
              $'x=$((1<<4))\ngit push origin main \\\n --force' \
              $'cat <<EOF; git push origin main \\\n --force\nx\nEOF' \
              $'cat <<EOF\nx \\\nEOF\ngit push -f' \
+             $'cat <<EOF | bash\ngit push -f\nEOF' $'ssh h <<EOF\ngit push -f\nEOF' \
+             'git push $"--force"' 'git push origin `git branch --show-current` -f' \
              'git push --mirro origin' 'function f { git push -f; }' \
              'find . -exec git push -f \;' 'mise exec -- git push -f' 'A+=1 git push -f' \
              'coproc git push -f' 'git --attr-source HEAD push -f' \
@@ -677,6 +679,9 @@ assert_allow() {
     local c
     for c in $'gh pr create --body "first line\ngit push origin main --force\nlast"' \
              $'echo \'a\ngit push -f\nb\'' 'git push origin "$(git fetch --force)"' \
+             $'git commit -m "$(cat <<\'EOF\'\nfix: refuse git push --force anywhere\nEOF\n)"' \
+             $'gh pr create --body-file - <<\'EOF\'\n```\ngit push --force\n```\nEOF' \
+             'git push origin v`date +%Y`' 'git push origin `cat -f x`' \
              'git push -o +x origin main' 'git push -uo -f origin main' 'git push --push-option -f' \
              'git push --repo +x' 'git push --receive-pack -f origin' \
              'git push origin main > f' 'git push origin main 2>-f' 'git log $(git push) -f' \
@@ -698,6 +703,14 @@ assert_allow() {
     assert_deny
     run_policy '{"tool_input":{"command":"(git push origin main --force)"}}'
     assert_deny
+    run_policy '{"tool_input":{"command":"git push origin main 2>&1 --force"}}'
+    assert_deny
+    run_policy '{"tool_input":{"command":"git push origin main \\\n\t--force"}}'
+    assert_deny
+    run_policy '{ "tool_input":{"command":"git push origin main -f"}}'
+    assert_deny
+    run_policy '{"tool_input":{"command":"git push origin main && rm -f x"}}'
+    assert_allow
     run_policy '{"tool_name":"Bash","tool_input":{"command":"git push --force-with-lease origin fix/a-f"}}'
     assert_allow
 }
