@@ -42,6 +42,8 @@ If a vendor's **advice** later turns lock-in-pushing, or its content fails the s
 
 ---
 
+**Tags can be moved.** Where an install below clones a release tag, it then checks that the tag still names the commit we reviewed, and links nothing otherwise. If it stops, remove any older clone at that path and try again; if it stops again, do not install and [open an issue](https://github.com/christopherlouet/claude-base/issues). A recipe can be a release behind the current pin (`.claude/curation/tag-commits.json`): it is still a reviewed version. The entries that clone without a tag follow the vendor's default branch, which this check does not cover.
+
 ## By stack (quick lookup)
 
 After running `claude-base init`, install the vendor skills that match your detected stack. The matrix below is **auto-generated** from each preset's `recommendedVendorSkills[]` field via `website/scripts/generate-recipe-matrix.ts` — do not edit by hand; edit the preset JSONs and re-run `npm --prefix website run generate`. *Always pair* entries are unconditional recommendations for the stack; *Conditional* entries apply only if the named tool is in use.
@@ -373,8 +375,10 @@ ln -s ~/dev/vendor-skills/flutter/skills/flutter-build-responsive-layout ./.clau
 **Install** (verify on their repo):
 ```bash
 # v0.1.22+: earlier releases granted the skill bare npm/npx (allowed-tools)
-git clone --depth 1 --branch v0.1.22 https://github.com/microsoft/playwright-cli ~/dev/vendor-skills/playwright
-ln -s ~/dev/vendor-skills/playwright/skills/playwright-cli ./.claude/skills/playwright-cli
+git clone --depth 1 --branch v0.1.27 https://github.com/microsoft/playwright-cli ~/dev/vendor-skills/playwright
+if [ "$(git -C ~/dev/vendor-skills/playwright rev-parse HEAD)" = d699ce8a1bab86b75e25caf3c465b821b1ca24a1 ]; then
+  ln -s ~/dev/vendor-skills/playwright/skills/playwright-cli ./.claude/skills/playwright-cli
+else echo "STOP: not the reviewed commit (an older clone at this path, or a tag moved upstream)"; fi
 ```
 
 **Provenance & advice-neutrality**:
@@ -433,8 +437,10 @@ git clone --depth 1 https://github.com/mongodb/agent-skills ~/dev/vendor-skills/
 
 **Install** (pinned release; the skill lives in `skills/terraform-skill`):
 ```bash
-git clone --depth 1 --branch v1.17.1 https://github.com/antonbabenko/terraform-skill ~/dev/vendor-skills/terraform-skill
-ln -s ~/dev/vendor-skills/terraform-skill/skills/terraform-skill ./.claude/skills/terraform-skill
+git clone --depth 1 --branch v1.18.2 https://github.com/antonbabenko/terraform-skill ~/dev/vendor-skills/terraform-skill
+if [ "$(git -C ~/dev/vendor-skills/terraform-skill rev-parse HEAD)" = f5a195992d84c8fb075b0176d666967cd07d2081 ]; then
+  ln -s ~/dev/vendor-skills/terraform-skill/skills/terraform-skill ./.claude/skills/terraform-skill
+else echo "STOP: not the reviewed commit (an older clone at this path, or a tag moved upstream)"; fi
 ```
 
 **Provenance & advice-neutrality**: community-authored (Anton Babenko, independent maintainer), Apache-2.0 (the LICENSE preamble hides it from GitHub's detector). A root `mcp.json` serves other harnesses; linking the skill folder does not load it. Its security reference installs Trivy with an unpinned `curl … | sh` — prefer a pinned release.
@@ -450,8 +456,10 @@ ln -s ~/dev/vendor-skills/terraform-skill/skills/terraform-skill ./.claude/skill
 **Install** the skill folders, not the plugins (pinned release):
 ```bash
 git clone --depth 1 --branch v1.0.0 https://github.com/hashicorp/agent-skills ~/dev/vendor-skills/hashicorp
-ln -s ~/dev/vendor-skills/hashicorp/terraform/code-generation/skills/terraform-style-guide ./.claude/skills/terraform-style-guide
-ln -s ~/dev/vendor-skills/hashicorp/terraform/code-generation/skills/terraform-test ./.claude/skills/terraform-test
+if [ "$(git -C ~/dev/vendor-skills/hashicorp rev-parse HEAD)" = 146815e19decbb28252eebcf4125054e0a8783f1 ]; then
+  ln -s ~/dev/vendor-skills/hashicorp/terraform/code-generation/skills/terraform-style-guide ./.claude/skills/terraform-style-guide
+  ln -s ~/dev/vendor-skills/hashicorp/terraform/code-generation/skills/terraform-test ./.claude/skills/terraform-test
+else echo "STOP: not the reviewed commit (an older clone at this path, or a tag moved upstream)"; fi
 ```
 
 **Caution**: the repo's Claude plugins (`terraform-code-generation`, `-module-generation`, `-policy-code`) also register an MCP server running the unpinned `hashicorp/terraform-mcp-server` Docker image with your `TFE_TOKEN`.
@@ -586,15 +594,17 @@ ln -s ~/dev/vendor-skills/resend/skills/react-email ./.claude/skills/react-email
 ```bash
 # 1. Download. An older clone at this path: remove it first, or the clone fails
 git clone --depth 1 --branch v3.0.0 https://github.com/AgriciDaniel/claude-seo ~/dev/vendor-skills/claude-seo
-# 2. Verify: the tag install.sh will install must be the pin (v3.0.0), and CLAUDE_SEO_TAG must be unset
-grep -n 'REPO_TAG=' ~/dev/vendor-skills/claude-seo/install.sh; echo "CLAUDE_SEO_TAG=${CLAUDE_SEO_TAG:-<unset>}"
-# 3. Run. No project argument: it installs user-global into ~/.claude/
-~/dev/vendor-skills/claude-seo/install.sh
+# 2. Verify the commit, then run. install.sh clones the tag again by itself: the GIT_CONFIG_*
+#    variables make it clone the copy just verified. It installs user-global into ~/.claude/
+if [ "$(git -C ~/dev/vendor-skills/claude-seo rev-parse HEAD)" = e878b34556f4938158c740868e9eb93a08ccff88 ]; then
+  GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.$HOME/dev/vendor-skills/claude-seo.insteadOf" \
+    GIT_CONFIG_VALUE_0=https://github.com/AgriciDaniel/claude-seo CLAUDE_SEO_TAG=v3.0.0 ~/dev/vendor-skills/claude-seo/install.sh
+else echo "STOP: not the reviewed commit (an older clone at this path, or a tag moved upstream)"; fi
 ```
 
 What `install.sh` does, so you know what you run:
 
-- It installs from its **own** fresh clone of `REPO_TAG`, not from the clone above. `REPO_TAG` defaults to the release's tag and is overridden by the `CLAUDE_SEO_TAG` environment variable: step 2 checks both.
+- It installs from its **own** fresh clone of a tag, by default from GitHub: run as is, it could fetch other code than the clone you checked. In step 2, git's `insteadOf` setting, for that one command, points that clone at your verified copy, and `CLAUDE_SEO_TAG` fixes the tag.
 - It runs `scripts/claude-seo setup`, which creates a Python venv, `pip install`s `requirements.txt` from PyPI (version ranges, no hashes) and downloads Chromium with `playwright install chromium`.
 - It copies the hooks but does not register them. They are active only when the repo is installed as a Claude Code plugin: a guard on file tools (blocks the plugin's credential stores, asks before reading `~/.claude.json` and `~/.claude/settings*.json`), a DataForSEO spend cap that writes a spend ledger in the plugin's own config directory under `~/.config`, a PostHog read-only gate, and a schema check after each Edit/Write.
 

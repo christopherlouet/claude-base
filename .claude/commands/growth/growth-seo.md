@@ -12,8 +12,12 @@ $ARGUMENTS
 ```bash
 # An older clone at this path: remove it first, or the clone fails
 git clone --depth 1 --branch v3.0.0 https://github.com/AgriciDaniel/claude-seo ~/dev/vendor-skills/claude-seo
-# Before running: check install.sh's REPO_TAG is v3.0.0 and CLAUDE_SEO_TAG is unset (see the recipe)
-~/dev/vendor-skills/claude-seo/install.sh   # user-global into ~/.claude; also pip-installs deps and Chromium
+# User-global into ~/.claude; also pip-installs deps and Chromium. The GIT_CONFIG_* variables make
+# install.sh, which clones the tag again, clone the copy just verified (see the recipe)
+if [ "$(git -C ~/dev/vendor-skills/claude-seo rev-parse HEAD)" = e878b34556f4938158c740868e9eb93a08ccff88 ]; then
+  GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.$HOME/dev/vendor-skills/claude-seo.insteadOf" \
+    GIT_CONFIG_VALUE_0=https://github.com/AgriciDaniel/claude-seo CLAUDE_SEO_TAG=v3.0.0 ~/dev/vendor-skills/claude-seo/install.sh
+else echo "STOP: not the reviewed commit (an older clone at this path, or a tag moved upstream)"; fi
 ```
 
 Recipe entry: [`docs/recipes/recommended-vendor-skills.md`](../../../docs/recipes/recommended-vendor-skills.md) §"AgriciDaniel — `claude-seo`". Reduction rationale: [`specs/foundation-positioning-review/spec.md`](../../../specs/foundation-positioning-review/spec.md) Wave 1.

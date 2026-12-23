@@ -396,3 +396,25 @@ preset() { # preset <id> <url> <ref> — a minimal valid pointer preset
     [ "$status" -eq 0 ]
     [[ "$output" == *"tag commits"* ]]
 }
+
+# --------------------------------------------------------------------- recipes
+
+# An install that clones a tag must check the commit before it links or runs
+# anything. The commit must be the recorded one when the tag is the current pin;
+# a recipe one release behind stays allowed, or every re-pin PR would fail here.
+@test "recipes: every clone of a tag is followed by a check of its commit" {
+    local hit file line tag repo next sha want n=0
+    while IFS= read -r hit; do
+        file="${hit%%:*}"; line="${hit#*:}"; line="${line%%:*}"
+        tag=$(printf '%s' "$hit" | sed -E 's/.*--branch ([^ ]+).*/\1/')
+        repo=$(printf '%s' "$hit" | sed -E 's#.*https://github.com/([^ ]+).*#\1#')
+        next=$(tail -n "+$((line + 1))" "$file" | grep -v '^#' | head -n 1)
+        sha=$(printf '%s' "$next" | sed -nE 's/^if \[ "\$\(git -C [^ ]+ rev-parse HEAD\)" = ([0-9a-f]{40}) \]; then$/\1/p')
+        [ -n "$sha" ] || { echo "no commit check after $file:$line"; false; }
+        want=$(jq -r --arg r "$repo" --arg t "$tag" '.pins[] | select(.repo == $r and .ref == $t) | .commit' \
+            "$ROOT/.claude/curation/tag-commits.json")
+        [ -z "$want" ] || [ "$sha" = "$want" ] || { echo "$file:$line checks $sha, recorded: $want"; false; }
+        n=$((n + 1))
+    done < <(grep -rnE --include='*.md' 'git clone .*--branch' "$ROOT/docs/recipes" "$ROOT/.claude/skills" "$ROOT/.claude/commands")
+    [ "$n" -ge 7 ]
+}

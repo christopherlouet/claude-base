@@ -1145,6 +1145,7 @@
 80ab77f50555e98b52e30d16b87bc8fba8a5a074cff4235df030c1b717b3abe4 .claude/skills/growth-cro/SKILL.md
 80af40b54787e4211d64df4d60d3043a8c022c635a4a770304939385057c6877 .claude/commands/qa/qa-perf.md
 80cdd3f2790b091de644e92aca6061d7738935c08a20d68ea76c8530afc013a8 .claude/skills/work-pr/SKILL.md
+8107cfd0995544c6306c0273e85e254b4a10c06a2d80b5e588b265d2187928e9 .claude/commands/growth/growth-seo.md
 812bfbb94079453c4971c0fd8ca9e22180727f1d4ba33a1bc3d514303d033b25 .claude/commands/ops-infra-code.md
 812bfbb94079453c4971c0fd8ca9e22180727f1d4ba33a1bc3d514303d033b25 .claude/commands/ops/ops-infra-code.md
 8157519735d38f3899d7453f7947f398d5666f1700a5fc19d6bdba4b55ed98ae .claude/commands/work/work-flow-release.md
@@ -1785,6 +1786,7 @@ c7204efe3d19c2baf24ffa634dd0df79b0c7337652ed234625f5ca882907b7ec .claude/skills/
 c757264e96e2551788400f1a5ef1e04dc7277df3f864522b126e2a24a7314fb4 .claude/commands/dev/dev-neovim.md
 c7662577ac17790910e5a7eba123d48bd3400acfe6bf8b726e958d5a6207c5c5 .claude/agents/biz-competitor.md
 c76d17676845615b044103e2ec6eb0951273aaa389edf492682bd9cdc93cff40 .claude/commands/ops/ops-monitoring.md
+c78392847fe065b368eb22e4b8601c873b2a1ad14b81fbcbcf1258a589e7fed1 .claude/skills/ops-infra-code/SKILL.md
 c789d6de754e8bcf345ed4c683c67cef19ebdba44e9ecdad5dd4d0b9fd055dfc .claude/skills/dev-frontend-design/SKILL.md
 c79a56f53f7f91f8d1566ebc5102325c0ed171e54f25dae6642929c749fa3014 .claude/commands/growth/growth-cro.md
 c7c20c29c18aa8dd4fff1561dcf129faada972005d45142bc9415243fd9040e9 .claude/skills/ops-docker/SKILL.md
