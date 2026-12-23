@@ -478,6 +478,7 @@ honest (the foundation's *curator* role). It never installs — it observes and 
 
 ```
 DATA      .claude/curation/registry.json        canonicalVendor records (pinned ref, two trust tracks)
+          .claude/curation/tag-commits.json     the commit each pinned tag named when reviewed
           .claude/curation/trust-thresholds.json  popularity/recency bars (authority vs community)
           .claude/curation/discovery-sources.json  per-domain GitHub search queries
           .claude/presets/*.json                 recommendedVendorSkills[] (pinned, provenance)

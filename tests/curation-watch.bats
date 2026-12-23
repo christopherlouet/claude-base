@@ -16,12 +16,15 @@ THRESHOLDS="$BATS_TEST_DIRNAME/../.claude/curation/trust-thresholds.json"
 
 setup() {
     setup_test_dir
+    install_fake_tags
     mkdir -p "$TEST_DIR/fakebin" "$TEST_DIR/fx" "$TEST_DIR/presets"
     cat > "$TEST_DIR/fakebin/gh" <<EOF
 #!/usr/bin/env bash
 [ "\$1" = "api" ] || { echo "fake gh: bad call \$*" >&2; exit 1; }
-f="$TEST_DIR/fx/\$(printf '%s' "\$2" | tr '/' '_')"
+. "$TEST_DIR/fakebin/tags.sh"
+f="$TEST_DIR/fx/\$(fake_untag "\$2" | tr '/' '_')"
 if [ -f "\$f" ]; then cat "\$f"; exit 0; fi
+fake_tag_commit "\$2" && exit 0
 # Default: git-trees lists an empty tree (no exec surface); else 404.
 case "\$2" in
     *git/trees/*) echo '{"tree":[],"truncated":false}'; exit 0 ;;
@@ -57,6 +60,7 @@ registry_one() {
 
 # run_watch <extra args...> — run the watch offline with "now" pinned.
 run_watch() {
+    record_fake_tags "$TEST_DIR/registry.json" "$TEST_DIR/presets"
     run env PATH="$TEST_DIR/fakebin:$PATH" CURATION_NOW=2026-06-13 \
         CURATION_GH_RETRIES=1 CURATION_GH_BACKOFF=0 CURATION_THRESHOLDS="$THRESHOLDS" \
         bash "$WATCH" --registry "$TEST_DIR/registry.json" --presets-dir "$TEST_DIR/presets" "$@"
@@ -1060,8 +1064,10 @@ for a in "\$@"; do
   prev="\$a"
 done
 if [ "\$1" = "api" ]; then
-  f="$TEST_DIR/fx/\$(printf '%s' "\$2" | tr '/' '_')"
+  . "$TEST_DIR/fakebin/tags.sh"
+  f="$TEST_DIR/fx/\$(fake_untag "\$2" | tr '/' '_')"
   if [ -f "\$f" ]; then cat "\$f"; exit 0; fi
+  fake_tag_commit "\$2" && exit 0
   case "\$2" in
     *git/trees/*) echo '{"tree":[],"truncated":false}'; exit 0 ;;
     *) echo "fake gh: 404 \$2" >&2; exit 1 ;;
@@ -1134,6 +1140,7 @@ drifting_target() {
     registry_one "acme/x" "v1.0.0" authority
     gh_fixture "repos/acme/x" "$(repo_meta 82 '2026-06-12T00:00:00Z' false MIT)"
     gh_fixture "repos/acme/x/releases/latest" '{"tag_name":"v1.2.0"}'
+    record_fake_tags "$TEST_DIR/registry.json" "$TEST_DIR/presets"
     run env PATH="$TEST_DIR/fakebin:$PATH" CURATION_NOW=2026-06-13 \
         CURATION_GH_RETRIES=1 CURATION_GH_BACKOFF=0 CURATION_THRESHOLDS="$THRESHOLDS" \
         CURATION_GH_REPO="acme/claude-base" \
@@ -1213,6 +1220,7 @@ drifting_target() {
     gh_fixture "repos/acme/x" "$(repo_meta 82 '2026-06-12T00:00:00Z' false MIT)"
     gh_fixture "repos/acme/x/releases/latest" '{"tag_name":"v1.2.0"}'
     content_fixture acme/x v1.2.0 SKILL.md "# clean skill, nothing dangerous"
+    record_fake_tags "$TEST_DIR/registry.json" "$TEST_DIR/presets"
     run env PATH="$TEST_DIR/fakebin:$PATH" CURATION_NOW=2026-06-13 \
         CURATION_GH_RETRIES=1 CURATION_GH_BACKOFF=0 CURATION_THRESHOLDS="$THRESHOLDS" \
         FAKE_REPIN_ROWS="$(lock_rows 12 2026-06-11T09:00:00Z)" \
@@ -1230,6 +1238,7 @@ drifting_target() {
     gh_fixture "repos/acme/x" "$(repo_meta 82 '2026-06-12T00:00:00Z' false MIT)"
     gh_fixture "repos/acme/x/releases/latest" '{"tag_name":"v1.2.0"}'
     content_fixture acme/x v1.2.0 SKILL.md "# clean skill, nothing dangerous"
+    record_fake_tags "$TEST_DIR/registry.json" "$TEST_DIR/presets"
     run env PATH="$TEST_DIR/fakebin:$PATH" CURATION_NOW=2026-06-13 \
         CURATION_GH_RETRIES=1 CURATION_GH_BACKOFF=0 CURATION_THRESHOLDS="$THRESHOLDS" \
         FAKE_REPIN_FAIL=1 \
@@ -1245,6 +1254,7 @@ drifting_target() {
     gh_fixture "repos/acme/x" "$(repo_meta 82 '2026-06-12T00:00:00Z' false MIT)"
     gh_fixture "repos/acme/x/releases/latest" '{"tag_name":"v1.2.0"}'
     content_fixture acme/x v1.2.0 SKILL.md "# clean skill, nothing dangerous"
+    record_fake_tags "$TEST_DIR/registry.json" "$TEST_DIR/presets"
     run env PATH="$TEST_DIR/fakebin:$PATH" CURATION_NOW=2026-06-13 \
         CURATION_GH_RETRIES=1 CURATION_GH_BACKOFF=0 CURATION_THRESHOLDS="$THRESHOLDS" \
         CURATION_GH_REPO="acme/claude-base" \
@@ -1300,6 +1310,7 @@ drifting_target() {
     drifting_target
     jq '.global.repinLockStaleDays = 1' "$THRESHOLDS" > "$TEST_DIR/th.json"
     export FAKE_REPIN_ROWS="$(lock_rows 12 2026-06-11T09:00:00Z)"   # 2 days old
+    record_fake_tags "$TEST_DIR/registry.json" "$TEST_DIR/presets"
     run env PATH="$TEST_DIR/fakebin:$PATH" CURATION_NOW=2026-06-13 \
         CURATION_GH_RETRIES=1 CURATION_GH_BACKOFF=0 CURATION_THRESHOLDS="$TEST_DIR/th.json" \
         bash "$WATCH" --registry "$TEST_DIR/registry.json" --presets-dir "$TEST_DIR/presets" \
@@ -1316,6 +1327,7 @@ drifting_target() {
     drifting_target
     jq '.global.repinLockStaleDays = 3.5' "$THRESHOLDS" > "$TEST_DIR/th.json"
     export FAKE_REPIN_ROWS="$(lock_rows 12 2026-06-06T09:00:00Z)"   # 7 days old
+    record_fake_tags "$TEST_DIR/registry.json" "$TEST_DIR/presets"
     run env PATH="$TEST_DIR/fakebin:$PATH" CURATION_NOW=2026-06-13 \
         CURATION_GH_RETRIES=1 CURATION_GH_BACKOFF=0 CURATION_THRESHOLDS="$TEST_DIR/th.json" \
         bash "$WATCH" --registry "$TEST_DIR/registry.json" --presets-dir "$TEST_DIR/presets" \
@@ -1597,6 +1609,7 @@ readme_fixture() {
 run_watch_wl() {
     echo '{"version":"1.0.0","records":[]}' > "$TEST_DIR/registry.json"
     awaiting_one "dev-flutter" "$1"; shift
+    record_fake_tags "$TEST_DIR/registry.json" "$TEST_DIR/presets"
     run env PATH="$TEST_DIR/fakebin:$PATH" CURATION_NOW=2026-06-13 \
         CURATION_GH_RETRIES=1 CURATION_GH_BACKOFF=0 CURATION_THRESHOLDS="$THRESHOLDS" \
         bash "$WATCH" --registry "$TEST_DIR/registry.json" --presets-dir "$TEST_DIR/presets" \
@@ -1713,6 +1726,7 @@ run_watch_env() {
     while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do envs="$envs $1"; shift; done
     shift
     # shellcheck disable=SC2086  # envs is a list of VAR=value words by design
+    record_fake_tags "$TEST_DIR/registry.json" "$TEST_DIR/presets"
     run env PATH="$TEST_DIR/fakebin:$PATH" CURATION_NOW=2026-06-13 \
         CURATION_GH_RETRIES=1 CURATION_GH_BACKOFF=0 CURATION_THRESHOLDS="$THRESHOLDS" \
         $envs \

@@ -1,0 +1,71 @@
+{
+  "version": "1.0.0",
+  "_comment": "The commit each vendor skill pinned by TAG named when it was reviewed (#730). A tag can be moved upstream, a commit cannot: the nightly watch compares the two and reports a difference as tag-moved. One entry per repo and tag pinned in registry.json or a preset; validate-presets.sh refuses a missing or stale one. The first 13 were recorded on 2026-12-23 from what each tag named that day: they do not prove that a tag had not moved before.",
+  "pins": [
+    {
+      "repo": "AgriciDaniel/claude-seo",
+      "ref": "v3.0.0",
+      "commit": "e878b34556f4938158c740868e9eb93a08ccff88"
+    },
+    {
+      "repo": "ChromeDevTools/chrome-devtools-mcp",
+      "ref": "chrome-devtools-mcp-v1.17.0",
+      "commit": "926947a31681253ff8630990582988e2a820ab73"
+    },
+    {
+      "repo": "antonbabenko/terraform-skill",
+      "ref": "v1.18.2",
+      "commit": "f5a195992d84c8fb075b0176d666967cd07d2081"
+    },
+    {
+      "repo": "apollographql/skills",
+      "ref": "v1.2.12",
+      "commit": "222dfc07720227bd0f330bd1b45a9741b1c97bee"
+    },
+    {
+      "repo": "coreyhaines31/marketingskills",
+      "ref": "v2.14.64",
+      "commit": "90606af73c0848bc7d86e011a2e305c83961e0b3"
+    },
+    {
+      "repo": "docker/skills",
+      "ref": "v0.3.1",
+      "commit": "8afc2c6ef4e0ec2ea8e4ba024d0b884ea930b926"
+    },
+    {
+      "repo": "hashicorp/agent-skills",
+      "ref": "v1.0.0",
+      "commit": "146815e19decbb28252eebcf4125054e0a8783f1"
+    },
+    {
+      "repo": "microsoft/playwright-cli",
+      "ref": "v0.1.27",
+      "commit": "d699ce8a1bab86b75e25caf3c465b821b1ca24a1"
+    },
+    {
+      "repo": "mongodb/agent-skills",
+      "ref": "v1.2.1",
+      "commit": "6ebabd86ebdbe85f37082e9a7d37e18ebf6ebba0"
+    },
+    {
+      "repo": "phaserjs/phaser",
+      "ref": "v4.3.0",
+      "commit": "8ae5a21b1791f766c4778fe3b664603a4658a566"
+    },
+    {
+      "repo": "shadcn-ui/ui",
+      "ref": "shadcn@4.24.1",
+      "commit": "a3ba5d44947e53034ac124f728e20b3b5b20e53f"
+    },
+    {
+      "repo": "supabase/agent-skills",
+      "ref": "v0.1.9",
+      "commit": "544bfc56c89afe2b87b20017a59b2c6e9502a1fb"
+    },
+    {
+      "repo": "vercel/next.js",
+      "ref": "v16.5.3",
+      "commit": "975316f40fa35190800c810527eeeeba42f09310"
+    }
+  ]
+}

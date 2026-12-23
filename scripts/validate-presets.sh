@@ -795,6 +795,59 @@ validate_pin_lockstep() {
     return 1
 }
 
+# A tag pin is trusted at the commit it named when it was reviewed (#730):
+# tag-commits.json, beside the registry, must hold exactly one 40-hex commit per
+# pinned (repo, tag), and nothing else — a stale entry is a pin moved on without
+# its commit. A SHA pin names its commit; a non-GitHub url has no tag to resolve.
+validate_tag_commits() {
+    local registry="$1" file pinned recorded missing stale; shift
+    file="$(dirname "$registry")/tag-commits.json"
+    pinned=$(
+        {
+            [ -f "$registry" ] && jq -r '.records[]? | "\(.vendorId)\t\(.pinnedRef)"' "$registry" 2>/dev/null
+            local f
+            for f in "$@"; do
+                [ -f "$f" ] && jq -r '.recommendedVendorSkills[]? | "\(.url // .id)\t\(.pinnedRef)"' "$f" 2>/dev/null
+            done
+        } | jq -Rr 'split("\t") as [$u, $ref]
+            | ($u | sub("^https?://github\\.com/"; "")) | select(test("://") | not)
+            | split("?")[0] | split("#")[0] | split("/")
+            | select(length >= 2 and .[0] != "" and .[1] != "")
+            | select($ref | test("^[0-9a-f]{40}$") | not)
+            | "\(.[0])/\(.[1])@\($ref)"' | LC_ALL=C sort -u
+    )
+    recorded=""
+    if [ -e "$file" ]; then
+        if ! recorded=$(jq -er 'if (.pins | type) == "array" and all(.pins[];
+                type == "object" and (.repo | type) == "string" and (.ref | type) == "string"
+                and ((.commit | type) == "string") and (.commit | test("^[0-9a-f]{40}$")))
+                and ((.pins | unique_by([.repo, .ref]) | length) == (.pins | length))
+            then (.pins | map("\(.repo)@\(.ref)") | join("\n")) else error("shape") end' "$file" 2>/dev/null); then
+            echo "[FAIL]  tag commits — $file must be {\"pins\":[{repo, ref, commit}]}, one 40-hex commit per repo and tag (#730)"
+            return 1
+        fi
+        recorded=$(printf '%s\n' "$recorded" | LC_ALL=C sort -u)
+    fi
+    # One byte order for sort and comm: a locale's own would report false gaps.
+    missing=$(LC_ALL=C comm -23 <(printf '%s\n' "$pinned") <(printf '%s\n' "$recorded") | grep . || true)
+    stale=$(LC_ALL=C comm -13 <(printf '%s\n' "$pinned") <(printf '%s\n' "$recorded") | grep . || true)
+    if [ -z "$missing$stale" ]; then
+        $QUIET || echo "[OK]    tag commits (every tag pin has the commit it was reviewed at)"
+        return 0
+    fi
+    echo "[FAIL]  tag commits — $file does not match the pinned tags (#730):"
+    local p
+    while IFS= read -r p; do
+        [ -n "$p" ] || continue
+        # The repo holds no "@"; the tag may (pkg@1.0.0).
+        echo "        - $p has no commit. Once its content is reviewed, record: gh api repos/${p%%@*}/commits/$(curation_uri "refs/tags/${p#*@}") --jq .sha"
+    done <<< "$missing"
+    while IFS= read -r p; do
+        [ -n "$p" ] && echo "        - $p is recorded but no longer pinned: remove it"
+    done <<< "$stale"
+    return 1
+}
+
 for f in "${FILES[@]}"; do
     if validate_one "$f"; then
         pass=$((pass + 1))
@@ -808,6 +861,7 @@ done
 # and enforces registry<->preset pin lockstep across the whole set.
 registry_fail=0
 lockstep_fail=0
+tag_fail=0
 if [ -z "$SINGLE_FILE" ]; then
     # Overridable (VALIDATE_PRESETS_REGISTRY) so the lockstep guard can be
     # exercised against a fixture registry in tests — the registry twin of the
@@ -817,15 +871,17 @@ if [ -z "$SINGLE_FILE" ]; then
         validate_registry "$DEFAULT_REGISTRY" || registry_fail=1
     fi
     validate_pin_lockstep "$DEFAULT_REGISTRY" "${FILES[@]}" || lockstep_fail=1
+    validate_tag_commits "$DEFAULT_REGISTRY" "${FILES[@]}" || tag_fail=1
 fi
 
 echo ""
-if [ "$fail" -eq 0 ] && [ "$registry_fail" -eq 0 ] && [ "$lockstep_fail" -eq 0 ]; then
+if [ "$fail" -eq 0 ] && [ "$registry_fail" -eq 0 ] && [ "$lockstep_fail" -eq 0 ] && [ "$tag_fail" -eq 0 ]; then
     $QUIET || echo "[OK] $pass preset(s) valid"
     exit 0
 else
     [ "$fail" -gt 0 ] && echo "[FAIL] $fail preset(s) invalid out of $((pass + fail))"
     [ "$registry_fail" -gt 0 ] && echo "[FAIL] registry invalid"
     [ "$lockstep_fail" -gt 0 ] && echo "[FAIL] pin lockstep violated"
+    [ "$tag_fail" -gt 0 ] && echo "[FAIL] tag commits out of step with the pins"
     exit 1
 fi

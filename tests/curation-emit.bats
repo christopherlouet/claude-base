@@ -12,6 +12,7 @@ EMIT="$BATS_TEST_DIRNAME/../scripts/lib/curation-emit.sh"
 
 setup() {
     setup_test_dir
+    install_fake_tags
     mkdir -p "$TEST_DIR/fakebin"
     export CURATION_GH_REPO="owner/repo"   # skip git-remote resolution
     cat > "$TEST_DIR/fakebin/gh" <<EOF
@@ -22,6 +23,8 @@ for a in "\$@"; do
   [ "\$prev" = "--body-file" ] && cat "\$a" >> "$TEST_DIR/body.cap" 2>/dev/null
   prev="\$a"
 done
+. "$TEST_DIR/fakebin/tags.sh"
+[ "\$1" = "api" ] && fake_tag_commit "\$2" && exit 0
 case "\$*" in
   *"issue list"*) printf '%s' "\${FAKE_EXISTING:-}" ;;
   # The lock lookup asks for ROWS (number/createdAt/headRefName/url), not a
