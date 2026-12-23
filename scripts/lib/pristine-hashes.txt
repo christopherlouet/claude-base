@@ -453,6 +453,7 @@
 30dbb6d2bcd24d553424576ba6ba1356d739ff4c732b29e3a541c3af459c3c3e .claude/skills/qa-chrome/SKILL.md
 30ef195979335c632175303c228d81f31afbb46c202f3c38b8d0fda1b7410620 .husky/pre-commit
 30f70b368f0942c33b4e118369bae0dc18a18ba5b70109a56bceb3ceff3f6cd8 .claude/agents/qa-security.md
+31018d7ce1ff58212179958eb5b5b82483a6f3e4b3217f4782f9492f574bd939 .claude/skills/qa-review/SKILL.md
 310379a61c201e56f79dc2931c9a8d44b6eb64131e2e55da71dcc023b738da4d .claude/agents/legal-terms-of-service.md
 31071b107fa117dfec477447478aa351d928a3573208636aca8c83784cf0fd5a .claude/skills/ops-ci-fix/SKILL.md
 3140d4820db708ea9afb36a41ffbf739b61dec3c1d15267b65daa75abd6d0af2 .claude/rules/base-maintenance.md

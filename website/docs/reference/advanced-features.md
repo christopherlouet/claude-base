@@ -407,7 +407,7 @@ Which scheduler to use ([official comparison](https://code.claude.com/docs/en/sc
 | Files | a fresh clone | your local files | your local files |
 | Minimum interval | 1 hour | 1 minute (1 hour in the forms) | 1 minute |
 
-A cloud session works on a fresh clone and does not see your personal `~/.claude/`. **The guards depend on the number of repositories**: the hooks and the `deny`/`ask` rules of the repository's `.claude/settings.json` load only when the session started with one repository and none was added since. With several, the foundation's guards do not run. The repository's `allow` rules are not applied on Anthropic-hosted environments ([what carries over](https://code.claude.com/docs/en/cloud-environments#what-carries-over-from-your-setup)).
+A cloud session works on a fresh clone and does not see your personal `~/.claude/`. **The foundation's guards may not run there.** The hooks and the `deny`/`ask` rules of the repository's `.claude/settings.json` load only when the session started with one repository and none was added since. They never load in a thread of a claude.ai project or in a Claude Tag session. The repository's `allow` rules are not applied on Anthropic-hosted environments ([what carries over](https://code.claude.com/docs/en/cloud-environments#what-carries-over-from-your-setup)).
 
 ## Computer Use
 
@@ -424,7 +424,7 @@ The cloud features above run on Anthropic's infrastructure. `claude self-hosted-
 | Fixed | A set number of runners stays up; sessions are distributed across them |
 | On-demand | A runner spins up when work is queued and shuts down when finished |
 
-Public beta since 2026-08-06, on Claude Team and Enterprise plans. Relevant to this foundation when a project cannot send its repo to hosted compute: the hooks, skills and guards all run unchanged on a self-hosted runner, since it is the same CLI on different hardware.
+Public beta since 2026-08-06, on Claude Team and Enterprise plans. Relevant to this foundation when a project cannot send its repo to hosted compute: it is the same CLI on different hardware. The repository's hooks and rules are not guaranteed there either: with several repositories at most one `.claude/settings.json` takes effect, and none does in a claude.ai project thread. Put the guards you rely on in `~/.claude/` on the runner host, which every session starts from ([details](https://code.claude.com/docs/en/self-hosted-environments-configuration)).
 
 ## Code review: /code-review
 
@@ -449,7 +449,7 @@ The foundation's `/qa:qa-loop` adds the audit score and the fix loop on top. See
 
 `/code-review ultra` runs a deeper multi-agent review in the cloud. With no argument it bundles the current local branch and needs no GitHub remote; `/code-review ultra <PR#>` targets a GitHub PR. `/ultrareview` is a deprecated alias.
 
-**It is billed separately from the plan**: 3 free runs on Pro, Max and Ultra, then usage credits, typically $5 to $25 per review ([pricing](https://code.claude.com/docs/en/ultrareview#pricing-and-free-runs)). Keep it for a large or risky change, and use the local review otherwise.
+**It is billed separately from the plan**: 3 one-time free runs on Pro, Max and Ultra, none on Team or Enterprise, then usage credits, typically $5 to $25 per review ([pricing](https://code.claude.com/docs/en/ultrareview#pricing-and-free-runs)). Keep it for a large or risky change, and use the local review otherwise.
 
 > **`/ultraplan` was removed in CLI 2.1.222** (2026-08). The cloud-planning half of this pair no longer exists; there is no drop-in replacement. For large features, plan locally with `/work:work-plan` (or the `Plan` agent) — the foundation's Explore → Specify → Plan chain never depended on the cloud editor.
 
@@ -538,7 +538,7 @@ Since CLI 2.1.325, a loop or a scheduled task asks before it runs a skill that d
 - project skills, commands and agents not loaded because their frontmatter is over 64 KB (CLI 2.1.340+);
 - a `MEMORY.md` over its load limit, 200 lines or 25 KB (CLI 2.1.354+).
 
-`claude-base doctor` covers the other side: whether the foundation's own files and hooks are present and up to date.
+`claude-base doctor` covers the other side: known faults in the foundation's hook setup, and security guards that differ from the current version. It does not compare every file; `claude-base update` refreshes them.
 
 ## Monitor Tool (CLI 2.1.98+)
 

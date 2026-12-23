@@ -17,7 +17,7 @@ Claude Code ships a native **`/code-review`** that owns the review *execution*: 
 
 **This skill's delta is the conventions the review is held to** — the checklist below (incl. the `substance-check.sh` gate native review does not run), the naming tables, and the severity taxonomy. Use them to brief or grade a native `/code-review` run, or as the manual protocol where the native command is unavailable.
 
-To make every native review follow a project's own rules, put them in a root `REVIEW.md` (Claude Code 2.1.333+). It is read from the default branch, so it applies only once merged. `ultra` is billed separately from the plan after 3 free runs: propose it, never start it unasked.
+To make every native review follow a project's own rules, put them in a root `REVIEW.md` (Claude Code 2.1.333+). It is read from the default branch, so it applies only once merged. `ultra` is billed separately from the plan (a few one-time free runs on personal plans, none on Team or Enterprise): propose it, never start it unasked.
 
 ## Instructions
 

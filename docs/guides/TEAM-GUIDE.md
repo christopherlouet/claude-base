@@ -385,7 +385,7 @@ paths:
 | Exploration, reading | Haiku | Fast for simple operations |
 | Security audits | Sonnet or Opus 5.6 | Detection of subtle flaws |
 | PR reviews in CI | Haiku | Low cost, high volume |
-| Cloud review (large PRs) | `/code-review ultra` | Parallel agents in cloud, billed separately after 3 free runs (`/ultrareview` is a deprecated alias) |
+| Cloud review (large PRs) | `/code-review ultra` | Parallel agents in cloud, billed separately from the plan (`/ultrareview` is a deprecated alias) |
 
 > **Running the foundation's own heavy sessions on Fable:** Opus 5.6 is the right pick for large migrations and deep audits too — this is Anthropic's own guidance, which calls Opus 5.6 the model to start with for most workloads and says to reach for Fable when evals on an Opus model at higher effort still fall short. Reserve `--model fable` (or `/model`) for those runs. Since 2026-11-09 (CC 2.1.321) the `fable` alias resolves to `claude-fable-5-2`, also usable in sub-agent frontmatter. This foundation still never pins an agent to Fable — that is a cost decision, not a limitation. On cost, Fable 5.2 (`$8/$40` per MTok) is 2× Opus 5.6 on input and output, with cache reads at the same `$0.20` ([pricing](https://platform.claude.com/docs/en/about-claude/pricing)).
 
