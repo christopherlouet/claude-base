@@ -12,8 +12,9 @@
 #   --emit-pr    : a single draft PR re-pinning low-risk DRIFT (a newer ref that
 #                  re-passes BOTH the trust scorer AND the pin-time safety screen
 #                  — EF-006 / US-4 / T303). A drift whose new content FAILS the
-#                  safety screen is DEMOTED to propose-only (it stays in the
-#                  issue digest, never auto-drafted).
+#                  safety screen, or whose Markdown pages gained a dangerous
+#                  line since the pin in place (#737), is DEMOTED to propose-only:
+#                  the issue digest names it, the reason and the lines.
 #
 # Every path is FAIL-SAFE (EF-012): a missing tool, a dirty tree, or a gh/git
 # failure logs a warning and returns cleanly — it never aborts the watch run and
@@ -175,28 +176,98 @@ _repin_apply() {
     done
 }
 
+# Vendor text (a path, a line, a tag) is quoted in a code span, with control and
+# format characters blanked and every backtick replaced: it cannot open a link, a
+# mention or HTML, nor write an instruction outside the quote.
+# `shared` splits sixty lines between the entries that have some: GitHub refuses
+# a body over 65,536 characters, and the PR or the issue with it.
+# shellcheck disable=SC2016  # jq source, not shell
+_EMIT_JQ_DEFS='
+    def quoted($n): tostring | gsub("[\\p{C}\\p{Zl}\\p{Zp}]"; " ") | gsub("`"; "\u0027")
+        | if length > $n then .[0:$n] + "…" else . end | "`" + . + "`";
+    # A cut line shows the text around the match, and says how much is left out:
+    # a vendor could otherwise pad a line until the dangerous part is off view.
+    def excerpt: (.lineLength // (.line | length)) as $len | (.matchAt // 0) as $at
+        | (if $at > 40 then $at - 40 else 0 end) as $from
+        | if $len <= 200 then .line | quoted(200)
+          else (.line[$from:$from + 200] | quoted(200)) + " (cut, \($len) characters: read it in the file)" end;
+    def shared: ([.[] | select(length > 0)] | length) as $k | [(60 / ([$k, 1] | max) | floor), 1] | max;
+    def lines($per; $total): (.[0:$per][]
+            | "- " + ("\(.path):\(.lineNumber // "wrapped")" | quoted(160)) + " \(.category): " + excerpt),
+        ([length, $per] | min) as $n | (if $total > $n then "- … \($total - $n) more, not shown" else empty end);
+'
+
 # _repin_docs_notes <notes-json> — the PR section on the Markdown pages (#737):
-# one row per skill, then the matching lines. Paths and lines are the vendor's
-# text, so they go in a code span with control and format characters blanked and
-# every backtick replaced: they cannot open a link, a mention or HTML, nor write
-# an instruction outside the quote. Sixty lines at most, shared between the
-# skills: GitHub refuses a body over 65,536 characters, and the PR with it.
+# one row per skill, then the matching lines, all known from the pin in place.
 _repin_docs_notes() {
-    printf '%s' "$1" | jq -er '
-        def quoted($n): gsub("[\\p{C}\\p{Zl}\\p{Zp}]"; " ") | gsub("`"; "\u0027")
-            | if length > $n then .[0:$n] + "…" else . end | "`" + . + "`";
+    printf '%s' "$1" | jq -er "$_EMIT_JQ_DEFS"'
         if type != "array" or length == 0 then error("no notes") else . end
-        | ([60 / ([.[] | select((.findings | length) > 0)] | length | if . == 0 then 1 else . end) | floor, 1] | max) as $per
-        | "| Subject | Pages read | Lines matched | Not read |\n|---|---|---|---|",
-          (.[] | "| \(.subject) | \(.pagesRead) | \(.findingsTotal) | "
-               + (if (.gaps | length) == 0 then "—"
-                  else (.gaps | join(", ")) + (if .pagesUnread > 0 then " (\(.pagesUnread))" else "" end) end) + " |"),
+        | (map(.findings) | shared) as $per
+        | "| Subject | Pages read | Known lines |\n|---|---|---|",
+          (.[] | "| \(.subject) | \(.pagesRead) | \(.findingsTotal) |"),
           (.[] | select((.findings | length) > 0)
-               | "\n**\(.subject)**\n",
-                 (.findings[0:$per][] | "- " + ("\(.path):\(.lineNumber)" | quoted(200)) + " \(.category): " + (.line | quoted(200))),
-                 (if .findingsTotal > ([(.findings | length), $per] | min)
-                  then "- … \(.findingsTotal - ([(.findings | length), $per] | min)) more, not shown" else empty end))
+               | "\n**\(.subject)**\n", (.findingsTotal as $t | .findings | lines($per; $t)))
     ' 2>/dev/null || printf 'The review of these pages is not available: read them before merging.\n'
+}
+
+# render_held_repins <demoted-json> — the digest section on the re-pins held back
+# by the screen or by a new line in a page: which, why, and the lines to read.
+# Silent when nothing is held.
+render_held_repins() {
+    [ "$(printf '%s' "$1" | jq 'length' 2>/dev/null || echo 0)" -gt 0 ] 2>/dev/null || return 0
+    printf '\n## Re-pins held back\n\n'
+    # shellcheck disable=SC2016  # Markdown code spans, not shell
+    printf 'The new version was not proposed in a PR. Read the reason, then either re-pin by hand (registry and presets, same ref) or leave the pin where it is. `docs-new-match` means that a dangerous-looking line appeared in a Markdown page since the pin in place. To list every matching line of a version: `bash scripts/lib/curation-safety.sh --docs <owner/repo> <ref>`.\n'
+    printf '%s' "$1" | jq -r "$_EMIT_JQ_DEFS"'
+        (map(.safety.lines // []) | shared) as $per
+        | .[] | "\n**\(.subject)** \(.pinnedRef | quoted(80)) → \(.currentRef | quoted(80)): \((.safety.reasons // []) | join(", "))\n",
+            ((.safety.linesTotal // 0) as $t | (.safety.lines // []) | lines($per; $t))
+    ' 2>/dev/null || printf 'The detail could not be rendered.\n'
+}
+
+# _repin_hold <demoted-json> <finding> <screen-json> — echo the demoted list with
+# this drift added: the verdict, and its first five lines cut around the match.
+# The digest shows them. No more, because the list ends up on a command line
+# (128 KiB at most) and grows with every held drift; it is built through stdin.
+_repin_hold() {
+    { printf '%s\n' "$1"
+      printf '%s' "$3" | jq -c --argjson f "$2" '
+        $f + {safety: {repo, ref, verdict, reasons, findingsTotal: (.findingsTotal // 0),
+              linesTotal: (.findingsTotal // 0),
+              lines: [(.findings // [])[0:5][] | {path: .path[0:160], category, lineNumber}
+                  + ((.matchAt // 0) as $at | (if $at > 40 then $at - 40 else 0 end) as $from
+                     | {line: .line[$from:$from + 200], lineLength: (.line | length)})]}}'
+    } | jq -cs '.[0] + [.[1]]'
+}
+
+# _repin_docs_gate <subject> <old-ref> <new-ref> <subpaths> — read the Markdown
+# pages of the new ref, and of the old one when a line matches. Echo
+# {hold: [reasons], lines: [new findings], review}. Fail-safe: a page not read, a
+# review that fails or an old pin that cannot be read never counts as known.
+_repin_docs_gate() {
+    local subj="$1" old_ref="$2" new_ref="$3" subp="$4" new old='{}' lines hold=()
+    new=$(curation_docs_review "$subj" "$new_ref" "$subp" 2>/dev/null)
+    if ! printf '%s' "$new" | jq -e '(.findings | type) == "array" and (.gaps | type) == "array"' >/dev/null 2>&1; then
+        echo '{"hold":["docs-review-failed"],"lines":[],"review":null}'
+        return 0
+    fi
+    while IFS= read -r lines; do
+        [ -n "$lines" ] && hold+=("$lines")
+    done < <(printf '%s' "$new" | jq -r '.gaps[]')
+    lines='[]'
+    if [ "$(printf '%s' "$new" | jq '.findings | length')" -gt 0 ]; then
+        old=$(curation_docs_review "$subj" "$old_ref" "$subp" 2>/dev/null)
+        printf '%s' "$old" | jq -e '(.findings | type) == "array"' >/dev/null 2>&1 || old='{"gaps":["docs-review-failed"]}'
+        lines=$(printf '%s\n%s' "$old" "$new" | curation_docs_new_lines 2>/dev/null)
+        if ! printf '%s' "$lines" | jq -e 'type == "array"' >/dev/null 2>&1; then
+            hold+=("docs-review-failed"); lines='[]'
+        elif [ "$lines" != "[]" ]; then
+            hold+=("docs-new-match")
+            [ "$(printf '%s' "$old" | jq '.gaps | length')" -eq 0 ] || hold+=("docs-old-pin-unread")
+        fi
+    fi
+    printf '%s\n%s' "$lines" "$new" \
+        | jq -cs '{hold: $ARGS.positional, lines: .[0], review: .[1]}' --args ${hold[@]+"${hold[@]}"}
 }
 
 # _repin_pr_body <safe-findings-json> <now> [<docs-notes-json>] — the draft-PR
@@ -208,7 +279,7 @@ _repin_pr_body() {
     printf '| Subject | Old pin | New ref |\n|---|---|---|\n'
     printf '%s' "$1" | jq -r '.[] | "| \(.subject) | \(.pinnedRef) | \(.currentRef) |"'
     printf '\n### Markdown pages\n\n'
-    printf 'The safety screen decides on the main document of each entry and on the files that can run code. The other Markdown pages, which an agent can also follow, were read with the same patterns. A line found there **did not block** the re-pin: read it below.\n\n'
+    printf 'The safety screen decides on the main document of each entry and on the files that can run code. The other Markdown pages, which an agent can also follow, were read with the same patterns. A matching line that is new since the old pin holds an entry back, so the lines below were **already in the pin** they replace.\n\n'
     _repin_docs_notes "${3:-}"
     printf '\n_Draft — a maintainer must review (re-confirm the safety screen) before merge._\n'
 }
@@ -380,14 +451,14 @@ emit_repin_pr() {
 
     # Pin-time safety gate (T303): only a drift whose NEW ref passes the content
     # screen may auto-draft; the rest are demoted to propose-only.
-    local safe='[]' demoted='[]' notes='[]' f subj cur screen sv docs
+    local safe='[]' demoted='[]' notes='[]' screened='[]' f subj cur subp screen sv gate
     while IFS= read -r f; do
         [ -n "$f" ] || continue
         subj=$(printf '%s' "$f" | jq -r '.subject')
         cur=$(printf '%s' "$f" | jq -r '.currentRef')
         # Scope the screen to the skill's subpath(s) — a subpath skill in a big
         # monorepo must not be judged by the whole repo's exec surface (#384).
-        local subp; subp=$(_subpaths_for_repo "$subj" "$registry" "$presets_dir")
+        subp=$(_subpaths_for_repo "$subj" "$registry" "$presets_dir")
         screen=$(curation_safety_screen "$subj" "$cur" "$subp")
         # The screen always prints a verdict, but it can still die, or jq can be
         # missing: an unreadable output is a flag, and must not turn the demoted
@@ -396,27 +467,35 @@ emit_repin_pr() {
             || screen='{"verdict":"flag","reasons":["screen-output-invalid"]}'
         sv=$(printf '%s' "$screen" | jq -r '.verdict')
         if [ "$sv" = "pass" ]; then
-            safe=$(jq -cn --argjson a "$safe" --argjson f "$f" '$a + [$f]')
-            # The pages the verdict did not read, for the PR's reviewer. Never a
-            # reason to stop: a review that fails is written down as a gap.
-            docs=$(curation_docs_review "$subj" "$cur" "$subp" 2>/dev/null)
-            printf '%s' "$docs" | jq -e '.findings | arrays' >/dev/null 2>&1 \
-                || docs='{"pagesRead":0,"pagesUnread":0,"gaps":["review-failed"],"findings":[],"findingsTotal":0}'
-            # Through stdin, like `demoted` below: this carries finding detail.
-            notes=$( { printf '%s\n' "$notes"
-                       printf '%s' "$docs" | jq -c --arg s "$subj" '. + {subject: $s}'
-                     } | jq -cs '.[0] + [.[1]]')
+            screened=$(jq -cn --argjson a "$screened" --argjson f "$f" --arg p "$subp" '$a + [{f:$f, subp:$p}]')
         else
-            # Keep the verdict, not the finding detail — nothing downstream renders
-            # it — and accumulate through stdin, not argv: the screen now returns
-            # findings, and this array grows with every demoted drift while a
-            # command-line argument is capped at 128 KiB.
-            demoted=$( { printf '%s\n' "$demoted"
-                         printf '%s' "$screen" | jq -c --argjson f "$f" \
-                             '$f + {safety: {repo, ref, verdict, reasons, findingsTotal: (.findingsTotal // 0)}}'
-                       } | jq -cs '.[0] + [.[1]]')
+            demoted=$(_repin_hold "$demoted" "$f" "$screen")
         fi
     done < <(printf '%s' "$repins" | jq -c '.[]')
+
+    # Then the pages those verdicts did not read (#737): a dangerous line the pin
+    # in place does not hold turns the pass into a hold. After ALL the screens: a
+    # night of big repos must not spend the API quota the next screen needs.
+    while IFS= read -r f; do
+        [ -n "$f" ] || continue
+        subp=$(printf '%s' "$f" | jq -r '.subp')
+        f=$(printf '%s' "$f" | jq -c '.f')
+        subj=$(printf '%s' "$f" | jq -r '.subject')
+        cur=$(printf '%s' "$f" | jq -r '.currentRef')
+        gate=$(_repin_docs_gate "$subj" "$(printf '%s' "$f" | jq -r '.pinnedRef')" "$cur" "$subp")
+        printf '%s' "$gate" | jq -e '.hold | arrays' >/dev/null 2>&1 \
+            || gate='{"hold":["docs-review-failed"],"lines":[]}'
+        if [ "$(printf '%s' "$gate" | jq '.hold | length')" -gt 0 ]; then
+            demoted=$(_repin_hold "$demoted" "$f" "$(printf '%s' "$gate" | jq -c --arg r "$subj" --arg ref "$cur" \
+                '{repo:$r, ref:$ref, verdict:"flag", reasons:.hold, findings:.lines, findingsTotal:(.lines | length)}')")
+        else
+            safe=$(jq -cn --argjson a "$safe" --argjson f "$f" '$a + [$f]')
+            # Through stdin: this carries finding detail, too big for an argument.
+            notes=$( { printf '%s\n' "$notes"
+                       printf '%s' "$gate" | jq -c --arg s "$subj" '.review + {subject: $s}'
+                     } | jq -cs '.[0] + [.[1]]')
+        fi
+    done < <(printf '%s' "$screened" | jq -c '.[]')
 
     local n_safe; n_safe=$(printf '%s' "$safe" | jq 'length')
     if [ "$n_safe" -eq 0 ]; then

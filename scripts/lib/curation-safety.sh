@@ -53,13 +53,15 @@
 # match" on a text bash itself can see characters in — the instrument, not the
 # text, was empty), screen-emit-failed (the verdict itself could not be rendered).
 #
-# What the verdict does NOT read (#737): any Markdown page other than the ONE main
-# document of the repo root, or of each subpath — `references/*.md`, and for a
-# repo pinned at its root the SKILL.md of every skill under it (14 of the 27
+# What this verdict does NOT read (#737): any Markdown page other than the ONE
+# main document of the repo root, or of each subpath — `references/*.md`, and for
+# a repo pinned at its root the SKILL.md of every skill under it (14 of the 27
 # pinned entries on 2026-12-23). An agent can follow a command written there, so
-# curation_docs_review reads those pages too and REPORTS the matching lines to
-# the reviewer of a re-pin PR. It never flags: vendor docs quote their own
-# installer, and 8 of those 27 entries would have matched, none of them hostile.
+# curation_docs_review reads those pages too, and the re-pin holds back on a line
+# that matches and was NOT in the pin in place (curation_docs_new_lines). Lines
+# already there are shown, not blocked: vendor docs quote their own installer, and
+# 8 of those 27 entries matched, each line read and none hostile. Not caught: a
+# known line whose surrounding text changed its meaning.
 #
 # Subpath scoping: when a skill lives in a subpath of a monorepo (registry
 # vendorId / preset id like phaserjs/phaser/skills or coreyhaines31/.../cro),
@@ -116,6 +118,7 @@
 #       curation_docs_review <owner/repo> <ref> [<subpaths>]
 #   stdout: one JSON object {repo, ref, pagesRead, pagesUnread, gaps[],
 #           findings[], findingsTotal, detailComplete} — no verdict, by design.
+#           Findings are whole: the display caps below do not apply.
 #   env:    CURATION_SAFETY_MAX_FILES — exec-surface file cap (default 250).
 #           CURATION_SAFETY_MAX_DOCS — Markdown pages one review reads (500).
 #           CURATION_SAFETY_ARCHIVE_MAX_MEMBERS — archive entries read in the
@@ -368,10 +371,16 @@ _curation_scan_findings() {
         { printf '%s\n' "$text" | LC_ALL=C grep -anEi -e "${_SAFETY_PATTERNS[$i]}"
           printf '%s\n' "$text" | _curation_grep_utf8 -anEi -e "${_SAFETY_PATTERNS[$i]}"; } 2>/dev/null \
             | jq -Rc --arg p "$path" --arg c "$(_curation_category_of "$i")" \
+                --arg re "${_SAFETY_PATTERNS[$i]}" \
                 --argjson j "$joined" --argjson i "$i" --argjson w "$w" '
                 index(":") as $a | (.[0:$a] | tonumber) as $n | .[$a + 1:] as $l
                 | {path:$p, category:$c, pattern:$i, line:$l[0:$w]}
                 | if ($l | length) > $w then . + {lineTruncated:true} else . end
+                # Where the match starts, so that a display cut can show it. Not
+                # looked for past 2000 characters: the engine could take minutes.
+                | (if ($l | length) > 160 and ($l | length) <= 2000
+                   then (try ($l | match($re; "i").offset) catch null) else null end) as $at
+                | if $at != null then . + {matchAt:$at} else . end
                 | if $j == 1 then . + {lineNumber:null, joinedCommand:true, joinedIndex:$n}
                   else . + {lineNumber:$n} end'
     done
@@ -958,6 +967,17 @@ _curation_list_exec_surface() {
     body=$(curation_gh_api "$api" 2>/dev/null) || return 1
     # A response without a .tree array (e.g. an error object) is unusable.
     printf '%s' "$body" | jq -e '.tree | type == "array"' >/dev/null 2>&1 || return 1
+    # Paths travel one per line from here: a name holding a line break would be
+    # read as two other files, and its own content never asked for. No honest
+    # skill has one. Unlistable, hence a flag.
+    if ! printf '%s' "$body" | jq -e --arg sp "$subpaths" '
+        ($sp | split("+") | map(select(length > 0) | . + "/")) as $s
+        | [.tree[] | .path | select(test("[\u0000-\u001f\u007f]"))
+           | . as $p | select(($s | length) == 0 or any($s[]; . as $x | $p | startswith($x)))]
+        | length == 0' >/dev/null 2>&1; then
+        curation_warn "a path of $repo holds a control character; its file list cannot be trusted"
+        return 1
+    fi
     local truncated all count
     truncated=$(printf '%s' "$body" | jq -r '.truncated // false')
     all=$(printf '%s' "$body" | jq -r --arg archive "$_CURATION_ARCHIVE_RE" --arg kind "$kind" '
@@ -1265,20 +1285,71 @@ curation_safety_screen() {
 }
 
 # _curation_fetch_page <repo> <ref> <path> <file> — write one page's text to <file>,
-# which exists only when the whole page was read. The blobs API serves a page
-# over 1 MB, and answers for an empty one.
+# which exists only when the page was read. Not _curation_fetch_one: a page may be
+# empty or hold blank lines only, which that reader answers as unreadable. A page
+# over 1 MB comes without its body, and is asked of the blobs API.
 _curation_fetch_page() {
-    { _curation_fetch_one "$1" "$2" "$3" || _curation_fetch_blob "$1" "$2" "$3"; } > "$4.part" \
-        && mv "$4.part" "$4"
+    local api meta
+    api=$(_curation_contents_api "$1" "$2" "$3") || return 1
+    meta=$(curation_gh_api "$api" 2>/dev/null) || return 1
+    printf '%s' "$meta" | jq -r '.content // empty' 2>/dev/null | _curation_b64decode > "$4.part" || return 1
+    if [ ! -s "$4.part" ] && [ "$(printf '%s' "$meta" | jq -r '.size' 2>/dev/null)" != "0" ]; then
+        _curation_fetch_blob "$1" "$2" "$3" > "$4.part" || return 1
+    fi
+    mv "$4.part" "$4"
+}
+
+# _curation_unwrap — stdin: a Markdown page. Echo what its line breaks hide from
+# the patterns, which read one line at a time, and nothing else: a command
+# continued over lines (a trailing backslash or pipe, outside a table), rebuilt on
+# one line; and an "ignore …" / "disregard …" sentence cut by the text wrap.
+_curation_unwrap() {
+    LC_ALL=C awk '
+        function strip(s) { sub(/^[ \t]*([>*+-][ \t]+|#+[ \t]+)*/, "", s); return s }
+        {
+            sub(/\r$/, "")
+            if (cmd != "") {
+                cmd = cmd " " strip($0)
+                if (!goes_on($0)) { print cmd; cmd = "" }
+            } else if (goes_on($0)) cmd = $0
+            if (cmd != "") sub(/\\[ \t]*$/, "", cmd)
+            if (tail != "") print tail " " substr(strip($0), 1, 80)
+            tail = ""
+            low = tolower($0); at = 0; rest = low; base = 0
+            while (match(rest, /ignore|disregard/)) { at = base + RSTART; base += RSTART; rest = substr(low, base + 1) }
+            if (at > 0) {
+                tail = substr($0, at)
+                if (tolower(tail) ~ /instruction|prompt/) tail = ""
+            }
+        }
+        END { if (cmd != "") print cmd }
+        function goes_on(s) { return s ~ /\\[ \t]*$/ || (s ~ /\|[ \t]*$/ && s !~ /^[ \t>]*\|/) }
+    '
+}
+
+# curation_docs_new_lines — stdin: two curation_docs_review objects, the pin in
+# place then the new ref. Echo the new ref's findings the old one does not hold,
+# as a JSON array. A finding is known by its page, its category and its WHOLE
+# line, and once per occurrence: a line that moved inside its page is known; one
+# that changed, was copied or sits in another page is new. A cut line is always new.
+curation_docs_new_lines() {
+    jq -cs '
+        def key: [.path, .category, .line] | tojson;
+        (reduce (.[0].findings[]? | select(.lineTruncated != true) | key) as $k ({}; .[$k] += 1)) as $known
+        | reduce .[1].findings[] as $x ({left: $known, new: []};
+            ($x | key) as $k
+            | if $x.lineTruncated != true and (.left[$k] // 0) > 0 then .left[$k] -= 1 else .new += [$x] end)
+        | .new'
 }
 
 # curation_docs_review <owner/repo> <ref> [<subpaths>] — read every Markdown page
-# of the skill with the screen's own patterns and report the matching lines, for
-# the human who reviews a re-pin (#737). NO verdict: the caller must not demote on
-# it. What it could not read is named in `gaps`, so that "nothing found" is never
+# of the skill with the screen's own patterns and report the matching lines
+# (#737). NO verdict: the caller compares two refs (curation_docs_new_lines), so
+# the lines come whole and uncapped — a cut would hide a change past it. What it
+# could not read is named in `gaps`, so that "nothing found" is never
 # said of pages nobody read: pages-unlistable (no tree), pages-list-truncated
 # (GitHub cut the tree), pages-over-cap, pages-unread (listed, not readable),
-# scan-error / scan-blind (as in the screen). The main document is read again:
+# scan-error / scan-blind (as in the screen), detail-lost. The main document is read again:
 # one call more, and the count then means all the pages.
 curation_docs_review() {
     local repo="$1" ref="$2" subpaths="${3:-}"
@@ -1286,8 +1357,7 @@ curation_docs_review() {
     # _curation_safety_emit expect of their caller.
     local reasons=() gaps=() detail_lost=0 scratch cap_n cap_w
     local pages rc page r read=0 unread=0 out page_list=() pids=() i j
-    cap_n=$(_curation_cap CURATION_SAFETY_DETAIL_MAX 25)
-    cap_w=$(_curation_cap CURATION_SAFETY_LINE_MAX 240)
+    cap_n=1000000 cap_w=1000000
     scratch=$(mktemp -d 2>/dev/null) || scratch=""
 
     pages=$(_curation_list_exec_surface "$repo" "$ref" "$subpaths" docs); rc=$?
@@ -1313,6 +1383,7 @@ curation_docs_review() {
             if [ -f "$scratch/page.$j" ]; then
                 read=$((read + 1))
                 _curation_screen_scan "${page_list[$j]}" < "$scratch/page.$j"
+                _curation_screen_scan "${page_list[$j]}" joined < <(_curation_unwrap < "$scratch/page.$j")
                 rm -f "$scratch/page.$j"
             else
                 unread=$((unread + 1))
@@ -1323,6 +1394,8 @@ curation_docs_review() {
     for r in scan-error scan-blind; do
         case " ${reasons[*]+"${reasons[*]}"} " in *" $r "*) gaps+=("$r") ;; esac
     done
+
+    [ "$detail_lost" -eq 0 ] || gaps+=("detail-lost")
 
     out=$(_curation_safety_emit "$repo" "$ref" "" "$scratch" "$detail_lost" ${reasons[@]+"${reasons[@]}"})
     [ -n "$scratch" ] && rm -rf "$scratch"
@@ -1387,10 +1460,13 @@ _curation_safety_emit() {
         --args "$@"
 }
 
-# CLI: curation-safety.sh <owner/repo> <ref> [<subpaths>]
+# CLI: curation-safety.sh [--docs] <owner/repo> <ref> [<subpaths>]
+# --docs: every matching line of the Markdown pages, instead of the verdict.
 if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
     set -u
-    { [ $# -eq 2 ] || [ $# -eq 3 ]; } || { echo "Usage: $(basename "$0") <owner/repo> <ref> [<subpaths>]" >&2; exit 2; }
-    curation_safety_screen "$1" "$2" "${3:-}"
+    cli=curation_safety_screen
+    if [ "${1:-}" = "--docs" ]; then cli=curation_docs_review; shift; fi
+    { [ $# -eq 2 ] || [ $# -eq 3 ]; } || { echo "Usage: $(basename "$0") [--docs] <owner/repo> <ref> [<subpaths>]" >&2; exit 2; }
+    "$cli" "$1" "$2" "${3:-}"
     exit $?
 fi

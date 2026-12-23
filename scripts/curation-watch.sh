@@ -613,6 +613,8 @@ digest=$(jq -cn \
 # The #458 open-PR lock, as reported by emit_repin_pr (empty when the lock was
 # not consulted: no --emit-pr, --dry-run, or no re-pin finding to emit).
 REPIN_LOCK=""
+# The drifts emit_repin_pr held back, for the digest to explain (same rule).
+REPIN_HELD='[]'
 
 # render_lock_notice — say, in the digest itself, that the re-pin emission was
 # locked out. Without it the table's `re-pin` rows read as actions being taken
@@ -667,6 +669,7 @@ render_markdown() {
     printf '%s' "$surfaced" | jq -r 'def esc: tostring | gsub("\\|"; "\\|");
         .[] |
         "| \(.subject|esc) | \((.forSkills // "—")|esc) | \(.type|esc) | \(.verdict|esc) | \(.pinnedRef|esc) | \((.currentRef // "?")|esc) | \(.proposedAction|esc) |"'
+    render_held_repins "$REPIN_HELD"
 }
 
 # OPT-IN gh emission (Slice 3b). Runs BEFORE the file-persistence step so the
@@ -692,13 +695,15 @@ if [ "$DRY_RUN" = false ]; then
         # after night. An unreadable summary is failed: unknown, not quiet.
         DELIVERY_PR=$(printf '%s' "$repin_summary" | jq -r '
             def unscreened: [.safety.reasons[]?] as $r | ($r | length) > 0
-                and all($r[]; IN("content-unfetchable","doc-unreadable","scan-error","scan-blind","screen-output-invalid","archive-unreadable"));
+                and all($r[]; IN("content-unfetchable","doc-unreadable","scan-error","scan-blind","screen-output-invalid","archive-unreadable",
+                    "pages-unlistable","pages-unread","detail-lost","screen-emit-failed","docs-review-failed"));
             if (.drafted | length) > 0 then "ok"
             elif (.skipped // "") | IN("no-git","no-repo","dirty-tree","branch","no-commit","push","pr-create","no-changes") then "failed"
             elif any(.demoted[]?; unscreened) then "failed"
             else "none" end' 2>/dev/null) || DELIVERY_PR=failed
         [ -n "$DELIVERY_PR" ] || DELIVERY_PR=failed
         REPIN_LOCK=$(printf '%s' "$repin_summary" | jq -c '.lock // empty' 2>/dev/null) || REPIN_LOCK=""
+        REPIN_HELD=$(printf '%s' "$repin_summary" | jq -c '.demoted // []' 2>/dev/null) || REPIN_HELD='[]'
         # Escalate on stderr as well: the box's journal is the ops channel, and a
         # lock silently starving the auto-heal must be greppable there.
         if _lock_is_stale; then

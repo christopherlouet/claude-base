@@ -26,7 +26,7 @@ So the bot needs **no model API key** — just an authenticated `gh`.
    - emits **one** batched digest (`digest.json` + `digest.md`).
 3. Optionally surface findings via `gh`:
    - `--emit-issue` → one **propose-only** issue containing the digest (only when there are findings — an all-clean run stays silent).
-   - `--emit-pr` → one **draft** PR re-pinning low-risk drift that re-passes **both** the trust scorer **and** the pin-time safety screen. A drift whose new content fails the safety screen is demoted to propose-only (it stays in the issue, never auto-drafted). The screen decides on the skill's main document and on the files that can run code. Every other Markdown page is read with the same patterns, and the lines found are **listed in the PR without blocking it**: read them before merging. Allow about a minute per 100 pages.
+   - `--emit-pr` → one **draft** PR re-pinning low-risk drift that re-passes **both** the trust scorer **and** the pin-time safety screen. A drift whose new content fails the safety screen is demoted to propose-only (it stays in the issue, never auto-drafted). The screen decides on the skill's main document and on the files that can run code. Every other Markdown page is read with the same patterns, and compared with the pin in place: a dangerous-looking line that is **new holds the re-pin back**, one that was already there is only listed in the PR. The digest issue names each re-pin held back, the reason and the lines; to accept it, re-pin by hand. Allow about a minute per 100 pages, twice when a line matches.
 
 State (the `collapseStreak` / reference popularity needed for the sustained-collapse rule) is kept in a **`watch-state.json` outside the checkout** so it survives the nightly `git reset --hard` (see below).
 
