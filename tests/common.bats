@@ -543,6 +543,115 @@ EOF2
     [[ "$output" != *"hook-fail-open"* ]]
 }
 
+@test "detect_security_drift: flags Bash guards that do not cover commands a skill injects" {
+    skip_if_no_jq
+    mkdir -p "$TEST_DIR/.claude" "$TEST_DIR/scripts/hooks"
+    : > "$TEST_DIR/scripts/hooks/command-validator.sh"
+    : > "$TEST_DIR/scripts/hooks/bash-write-guard.sh"
+    # One guard covered, one not: only the second is a gap.
+    cat > "$TEST_DIR/.claude/settings.json" <<'EOF2'
+{ "hooks": {
+  "PreToolUse": [ { "matcher": "Bash", "hooks": [
+    { "type": "command", "command": "bash scripts/hooks/command-validator.sh", "onFailure": "block" },
+    { "type": "command", "command": "bash scripts/hooks/bash-write-guard.sh", "onFailure": "block" } ] } ],
+  "PreSkillShellCommand": [ { "matcher": "Bash", "hooks": [
+    { "type": "command", "command": "bash scripts/hooks/command-validator.sh", "onFailure": "block" } ] } ] } }
+EOF2
+    run detect_security_drift "$TEST_DIR"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"hook-skill-shell: bash-write-guard.sh "* ]]
+}
+
+@test "detect_security_drift: a skill-shell guard under a matcher that misses Bash is a gap" {
+    skip_if_no_jq
+    mkdir -p "$TEST_DIR/.claude" "$TEST_DIR/scripts/hooks"
+    : > "$TEST_DIR/scripts/hooks/command-validator.sh"
+    local m
+    # %s = the matcher member of the PreSkillShellCommand entry.
+    local tpl='{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"command":"bash scripts/hooks/command-validator.sh","onFailure":"block"}]}],"PreSkillShellCommand":[{%s"hooks":[{"command":"bash scripts/hooks/command-validator.sh","onFailure":"block"}]}]}}'
+    for m in '"matcher":"Edit|Write",' '"matcher":"BashOutput",' '"matcher":"Bas",' '"matcher":"^Edit",'; do
+        # shellcheck disable=SC2059  # the template is the format
+        printf "$tpl" "$m" > "$TEST_DIR/.claude/settings.json"
+        run detect_security_drift "$TEST_DIR"
+        [[ "$output" == *"hook-skill-shell: command-validator.sh "* ]] || { echo "missed: $m" >&2; return 1; }
+    done
+    for m in '' '"matcher":"",' '"matcher":"*",' '"matcher":"Bash|PowerShell",' '"matcher":"Bash.*",' '"matcher":"Bash, PowerShell",' '"matcher":"PowerShell | Bash",' '"matcher":"^Ba",'; do
+        # shellcheck disable=SC2059
+        printf "$tpl" "$m" > "$TEST_DIR/.claude/settings.json"
+        run detect_security_drift "$TEST_DIR"
+        [[ "$output" != *"hook-skill-shell"* ]] || { echo "false alarm: $m" >&2; return 1; }
+    done
+}
+
+@test "detect_security_drift: every guard chained in one command is compared, on both events" {
+    skip_if_no_jq
+    mkdir -p "$TEST_DIR/.claude" "$TEST_DIR/scripts/hooks"
+    : > "$TEST_DIR/scripts/hooks/command-validator.sh"
+    : > "$TEST_DIR/scripts/hooks/destructive-ops.sh"
+    local one='bash scripts/hooks/command-validator.sh'
+    local both="$one && bash scripts/hooks/destructive-ops.sh"
+    local tpl='{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"command":"%s","onFailure":"block"}]}],"PreSkillShellCommand":[{"matcher":"Bash","hooks":[{"command":"%s","onFailure":"block"}]}]}}'
+    # shellcheck disable=SC2059  # the template is the format
+    printf "$tpl" "$both" "$one" > "$TEST_DIR/.claude/settings.json"
+    run detect_security_drift "$TEST_DIR"
+    [[ "$output" == *"hook-skill-shell: destructive-ops.sh "* ]] || { echo "missed the chained guard: $output" >&2; return 1; }
+    # shellcheck disable=SC2059
+    printf "$tpl" "$both" "$both" > "$TEST_DIR/.claude/settings.json"
+    run detect_security_drift "$TEST_DIR"
+    [[ "$output" != *"hook-skill-shell"* ]]
+}
+
+@test "detect_security_drift: a skill-shell guard that cannot refuse every command is a gap" {
+    skip_if_no_jq
+    mkdir -p "$TEST_DIR/.claude" "$TEST_DIR/scripts/hooks"
+    : > "$TEST_DIR/scripts/hooks/command-validator.sh"
+    local x
+    # %s = extra members of the PreSkillShellCommand hook.
+    local tpl='{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"command":"bash scripts/hooks/command-validator.sh","onFailure":"block"}]}],"PreSkillShellCommand":[{"matcher":"Bash","hooks":[{%s"command":"bash scripts/hooks/command-validator.sh","onFailure":"block"}]}]}}'
+    for x in '"async":true,' '"if":"Bash(git:*)",'; do
+        # shellcheck disable=SC2059  # the template is the format
+        printf "$tpl" "$x" > "$TEST_DIR/.claude/settings.json"
+        run detect_security_drift "$TEST_DIR"
+        [[ "$output" == *"hook-skill-shell: command-validator.sh "* ]] || { echo "missed: $x" >&2; return 1; }
+    done
+    # shellcheck disable=SC2059
+    printf "$tpl" '"async":false,' > "$TEST_DIR/.claude/settings.json"
+    run detect_security_drift "$TEST_DIR"
+    [[ "$output" != *"hook-skill-shell"* ]]
+}
+
+@test "detect_security_drift: hooks the skill-shell check cannot read are a finding, not a pass" {
+    skip_if_no_jq
+    mkdir -p "$TEST_DIR/.claude" "$TEST_DIR/scripts/hooks"
+    : > "$TEST_DIR/scripts/hooks/command-validator.sh"
+    # A real gap, plus one entry whose matcher is not a string: jq stops on it.
+    printf '%s' '{"hooks":{"PreToolUse":[{"matcher":["Edit"],"hooks":[]},{"matcher":"Bash","hooks":[{"command":"bash scripts/hooks/command-validator.sh","onFailure":"block"}]}]}}' > "$TEST_DIR/.claude/settings.json"
+    run detect_security_drift "$TEST_DIR"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"hook-skill-shell: could not read the hooks"* ]]
+}
+
+@test "detect_security_drift: flags PreSkillShellCommand guards that carry no onFailure" {
+    skip_if_no_jq
+    mkdir -p "$TEST_DIR/.claude" "$TEST_DIR/scripts/hooks"
+    : > "$TEST_DIR/scripts/hooks/g.sh"
+    printf '%s' '{"hooks":{"PreToolUse":[{"hooks":[{"command":"bash scripts/hooks/g.sh","onFailure":"block"}]}],"PreSkillShellCommand":[{"hooks":[{"command":"bash scripts/hooks/g.sh"}]}]}}' > "$TEST_DIR/.claude/settings.json"
+    run detect_security_drift "$TEST_DIR"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"hook-fail-open: 1 PreSkillShellCommand guard(s)"* ]]
+}
+
+@test "detect_security_drift: no skill-shell finding when covered, nor when no guard is wired" {
+    skip_if_no_jq
+    mkdir -p "$TEST_DIR/.claude"
+    cp "$BATS_TEST_DIRNAME/../.claude/settings.json" "$TEST_DIR/.claude/settings.json"
+    run detect_security_drift "$TEST_DIR"
+    [[ "$output" != *"hook-skill-shell"* ]] || false
+    printf '%s' '{ "hooks": {} }' > "$TEST_DIR/.claude/settings.json"
+    run detect_security_drift "$TEST_DIR"
+    [[ "$output" != *"hook-skill-shell"* ]]
+}
+
 @test "detect_security_drift: the foundation's own settings.json has no ms timeout" {
     skip_if_no_jq
     mkdir -p "$TEST_DIR/.claude"

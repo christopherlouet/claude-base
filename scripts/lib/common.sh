@@ -1225,9 +1225,39 @@ detect_security_drift() {
         # crashes, is cut by its timeout or is missing refuses the call instead
         # of letting it through. An install whose settings.json predates that
         # still fails open, and `update` leaves settings.json alone by default.
-        n=$(jq '[.hooks.PreToolUse[]? | (.hooks // [])[] | select((.command // "") | test("scripts/hooks/")) | select(has("onFailure") | not)] | length' "$settings" 2>/dev/null || echo 0)
-        if [ "${n:-0}" -gt 0 ]; then
-            printf 'hook-fail-open: %d PreToolUse guard(s) carry no onFailure — one that crashes, times out or is missing lets the call through; re-sync with `update --settings --hook-scripts`\n' "$n"
+        # PreSkillShellCommand carries copies of the same guards.
+        for ev in PreToolUse PreSkillShellCommand; do
+            n=$(jq --arg ev "$ev" '[(.hooks // {})[$ev][]? | (.hooks // [])[] | select((.command // "") | test("scripts/hooks/")) | select(has("onFailure") | not)] | length' "$settings" 2>/dev/null || echo 0)
+            if [ "${n:-0}" -gt 0 ]; then
+                printf 'hook-fail-open: %d %s guard(s) carry no onFailure — one that crashes, times out or is missing lets the call through; re-sync with `update --settings --hook-scripts`\n' "$n" "$ev"
+                count=$((count + 1))
+            fi
+        done
+
+        # Shell a skill injects as it loads fires PreSkillShellCommand (Claude
+        # Code 2.1.332+), never PreToolUse: a guard wired on PreToolUse alone is
+        # not called for it (measured 2026-12-22 on 2.1.356).
+        # An entry counts only if its matcher covers Bash, by Claude Code's rules:
+        # plain names are an exact list split on | or a comma, anything else is an
+        # unanchored regex. On the new event it must also be able to refuse every
+        # command: an async hook refuses nothing, an `if` narrows it to some.
+        local gaps
+        if ! gaps=$(jq -r '
+            def bash: (.matcher // "") as $m
+                | if $m == "" or $m == "*" then true
+                  elif ($m | test("^[A-Za-z0-9_, |-]+$"))
+                  then ($m | split("[|,]"; null) | map(gsub("^ +| +$"; "")) | index("Bash") != null)
+                  else (try ($m as $re | "Bash" | test($re)) catch false) end;
+            def names: (.command // "")
+                | capture("scripts/hooks/(?<s>(command-validator|destructive-ops|bash-write-guard)\\.sh)"; "g").s;
+            def hooks($e): .hooks[$e][]? | select(bash) | (.hooks // [])[];
+            ([hooks("PreToolUse") | names]
+             - [hooks("PreSkillShellCommand") | select(.async != true and (has("if") | not)) | names]) | unique | join(", ")' "$settings" 2>/dev/null); then
+            # Silence here would read as "covered".
+            printf 'hook-skill-shell: could not read the hooks in settings.json (an entry has an unexpected shape), so shell a skill injects may go unguarded; check the file, or re-sync with `update --settings --hook-scripts`\n'
+            count=$((count + 1))
+        elif [ -n "$gaps" ]; then
+            printf 'hook-skill-shell: %s not wired on PreSkillShellCommand — shell a skill injects as it loads bypasses it; needs Claude Code 2.1.332+ (older versions warn about the event at start), re-sync with `update --settings --hook-scripts`\n' "$gaps"
             count=$((count + 1))
         fi
     fi

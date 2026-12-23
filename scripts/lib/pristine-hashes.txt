@@ -65,6 +65,7 @@
 08202bb6525613b8f9ec332d4ce02252c94167b55c99344c1eecb95f50ea256a .claude/skills/qa-perf/SKILL.md
 0829ee948214cc681f8b4072f76ac5ff4529257e60f7cd12daaf33f6781b9773 .claude/commands/doc-onboard.md
 083efa20a9963c5341745e3ca45c56b2ed37573bcac2b5b4b471072d00918ba8 scripts/hooks/pre-push-ci.sh
+0898b800471c545bccd91d314d8b4b57b76ea2feb3bf34ac9effac241025a04e .claude/skills/writing-skills/SKILL.md
 08b3544a17fd962ed61bdc4b30d6d6f7df63ee535304c582e489f56be686ad15 .claude/skills/agent-teams/SKILL.md
 08d11e513a94c187e6ec22d8c7805533f8f113a9463f5734bdc1cb2cd4c34c83 .claude/skills/feature-flags/SKILL.md
 0947b1190cf28add59f03ed11b0a10ab62814ccc570f6c2dbeba3d166df8587f .claude/commands/qa-audit.md

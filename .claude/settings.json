@@ -270,6 +270,44 @@
         ]
       }
     ],
+    "PreSkillShellCommand": [
+      {
+        "description": "Destructive-ops guard on shell a skill injects as it loads, which PreToolUse never sees (Claude Code 2.1.332+; disable with SKIP_DESTRUCTIVE_CHECK=1)",
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/scripts/hooks/destructive-ops.sh\"",
+            "timeout": 30,
+            "onFailure": "block"
+          }
+        ]
+      },
+      {
+        "description": "Command validator on shell a skill injects as it loads (Claude Code 2.1.332+; disable with SKIP_COMMAND_VALIDATOR=1)",
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/scripts/hooks/command-validator.sh\"",
+            "timeout": 30,
+            "onFailure": "block"
+          }
+        ]
+      },
+      {
+        "description": "Bash-write guard on shell a skill injects as it loads (Claude Code 2.1.332+; disable with SKIP_BASH_WRITE_GUARD=1)",
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/scripts/hooks/bash-write-guard.sh\"",
+            "timeout": 30,
+            "onFailure": "block"
+          }
+        ]
+      }
+    ],
     "PostToolUse": [
       {
         "description": "Foundation reminder: doc counters consistent after modification in .claude/ (disable with SKIP_BASE_INTEGRITY=1)",

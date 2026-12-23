@@ -357,6 +357,86 @@ WRONG_ONFAILURE="$GUARDS_FILTER | select(if (.s | IN(\$open[])) then .o != \"con
 }
 
 # =============================================================================
+# PreSkillShellCommand — shell a skill injects as it loads. PreToolUse does not
+# fire for it. Measured 2026-12-22 (CLI 2.1.356), one hook refusing one word:
+# wired on PreToolUse only, the injected command ran and the hook was never
+# called; wired on PreSkillShellCommand too, it was refused.
+# =============================================================================
+INJECTED_GUARDS="command-validator.sh destructive-ops.sh bash-write-guard.sh"
+
+@test "injected shell: the Bash safety guards are wired on PreSkillShellCommand too" {
+    local g pre inj
+    for g in $INJECTED_GUARDS; do
+        # Same entry on both events: matcher, timeout and onFailure must not drift.
+        pre=$(jq -cS --arg g "$g" '.hooks.PreToolUse[] | select(.hooks[0].command | contains($g)) | {matcher, hooks}' "$SETTINGS")
+        inj=$(jq -cS --arg g "$g" '.hooks.PreSkillShellCommand[]? | select(.hooks[0].command | contains($g)) | {matcher, hooks}' "$SETTINGS")
+        [ -n "$pre" ] || { echo "$g is not wired on PreToolUse" >&2; return 1; }
+        [ "$pre" = "$inj" ] || { echo "$g: PreToolUse=$pre PreSkillShellCommand=$inj" >&2; return 1; }
+    done
+}
+
+@test "injected shell: each guard refuses its PreSkillShellCommand payload and lets a plain one through" {
+    local repo="$BATS_TEST_TMPDIR/inj" g cmd rc payload want
+    mkdir -p "$repo"
+    git -C "$repo" init -q
+    printf '{}' > "$repo/.eslintrc.json"
+    for g in $INJECTED_GUARDS; do
+        for want in 2 0; do
+            case "$want:$g" in
+                2:command-validator.sh) cmd='sudo ls' ;;
+                2:destructive-ops.sh)   cmd='psql -c "DROP TABLE users"' ;;
+                2:bash-write-guard.sh)  cmd='sed -i s/a/b/ .eslintrc.json' ;;
+                *)                      cmd='git log -1' ;;
+            esac
+            payload=$(jq -cn --arg c "$cmd" '{hook_event_name:"PreSkillShellCommand",tool_name:"Bash",tool_input:{command:$c},command_name:"x",command_source:"projectSettings",invoked_by:"user"}')
+            rc=0
+            (cd "$repo" && CLAUDE_PROJECT_DIR="$repo" bash "$BASE_DIR/scripts/hooks/$g" <<<"$payload" >/dev/null 2>&1) || rc=$?
+            [ "$rc" -eq "$want" ] || { echo "$g on '$cmd': exit $rc, want $want" >&2; return 1; }
+        done
+    done
+}
+
+# An injection is live even inside a code fence: the example in writing-skills
+# ran `gh pr diff` on every load (measured 2026-12-22).
+# Same two patterns as the CLI (read in 2.1.356): neither is bound to one line,
+# and the fence is not bound to the start of one. perl, not `grep -Pzo`: BSD grep
+# has no -P. Exit 0 = found, 1 = none, 2 = missing path.
+live_injection() {
+    local p
+    for p in "$@"; do [ -e "$p" ] || { echo "no such path: $p" >&2; return 2; }; done
+    find "$@" -type f -exec perl -0777 -ne '
+        while (/(?<!\S)!`[^`]+`|```!\s*\n?.*?\n?```/sg) {
+            my $l = 1 + (substr($_, 0, $-[0]) =~ tr/\n//);
+            print "$ARGV:$l: $&\n";
+        }' {} + | grep .
+}
+
+@test "injected shell: no shipped skill or command injects any (an example in a code fence is live)" {
+    run live_injection "$BASE_DIR/.claude/skills" "$BASE_DIR/.claude/commands"
+    # 1 = grep ran and found nothing; 2 would be a missing path, not a pass.
+    [ "$status" -eq 1 ] || { echo "live injections: $output" >&2; return 1; }
+}
+
+@test "injected shell: the injection scanner is not vacuous" {
+    local f="$BATS_TEST_TMPDIR/s.md" live inert
+    # Every form Claude Code runs: inline (also over several lines), and a bang
+    # fence anywhere on a line, so in a list item or a quote too.
+    for live in '- Diff: !`gh pr diff`' '!`ls`' 'x !`ls\n-la`' '```!\nls\n```' \
+                '- ```!\n  ls\n  ```' '> ```!\n> ls\n> ```' 'text ```! ls ```'; do
+        printf -- "$live\n" > "$f"
+        run live_injection "$f"
+        [ "$status" -eq 0 ] || { echo "missed: $live" >&2; return 1; }
+    done
+    for inert in '| `npm ERR!`, `ERESOLVE` |' '```bash\nls\n```' 'a!`ls`'; do
+        printf -- "$inert\n" > "$f"
+        run live_injection "$f"
+        [ "$status" -eq 1 ] || { echo "false alarm: $inert" >&2; return 1; }
+    done
+    run live_injection "$BATS_TEST_TMPDIR/absent"
+    [ "$status" -eq 2 ]
+}
+
+# =============================================================================
 # `:*` is a wildcard only at the END of a rule. Elsewhere the colon is literal, so
 # the rule matches nothing. Measured 2026-12-22 (CLI 2.1.356): under
 # `deny: Bash(find:* -delete)` a `find … -delete` ran and deleted its file;
