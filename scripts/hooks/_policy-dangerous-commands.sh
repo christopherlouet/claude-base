@@ -159,12 +159,14 @@ _pq_advance() {
 }
 
 # _forced_push <command>
-# Return 0 when a `git push` in command position carries -f, --force, --mirror
+# Return 0 when a `git push` carries -f, --force, --mirror
 # or a +refspec, wherever it sits. The command is read character by character,
 # as the shell does (quotes, escapes, $(…), redirections, comments, heredocs):
 # a first version split it with regexes and a review got a forced push past it
 # in seven ways (2026-12-23). Text is not a command: a quoted PR body or grep
-# pattern naming one passes. A heredoc body may be a script (`bash <<EOF`), so
+# pattern naming one passes. Outside quotes, git may be any word, not only the
+# first: listing the prefixes that can precede it (timeout, xargs, find -exec…)
+# always missed one. The cost is `echo git push -f` being refused. A heredoc body may be a script (`bash <<EOF`), so
 # each of its lines is read as a command of its own.
 # In an option cluster, what follows `o` is its value.
 # Backticks do not open a command: in agent commands they are Markdown in a
@@ -177,7 +179,7 @@ _forced_push() {
   # loosely there, an extra block beats a bypass.
   case "$1" in
     '{"'*)
-      grep -qE 'git[^;&|]*push[^;&|]*[[:space:]"](--force|--mirror|-[a-np-zA-Z0-9]*f[a-zA-Z0-9]*|\+[^[:space:]]+)([[:space:]"\\;&|>]|$)' <<<"$1"
+      grep -qE "git[^;&|]*push[^;&|]*[[:space:]\"'](--force|--m[a-z]*|-[a-np-zA-Z0-9]*f[a-zA-Z0-9]*|\+[^[:space:]]+)([^a-zA-Z0-9-]|\$)" <<<"$1"
       [ $? -ne 1 ]; return $? ;;  # only "ran, no match" allows
   esac
   # awk's exit status is the verdict: 3 = forced. Any other failure (awk missing)
@@ -186,20 +188,19 @@ _forced_push() {
   # W/N finished words of the current command, redir = next word is a file name.
   local +x rc=0
   printf '%s\n' "$1" | LC_ALL=C awk '
-    BEGIN { d = 0; base = 0; hd = 0; hn = 0; body = 0 }
-    function judge(   i, n, t) {
-      n = N[d]; i = 1
-      while (i <= n && W[d, i] ~ /^([A-Za-z_][A-Za-z0-9_]*=.*|[!{]|then|do|else|elif|if|while|until)$/) i++
-      if (W[d, i] ~ /^([^ ]*\/)?(time|command|exec|env|nohup|nice|timeout|xargs|setsid|stdbuf)$/)
-        while (i <= n && W[d, i] !~ /^([^ ]*\/)?git$/) i++
-      if (i > n || W[d, i] !~ /^([^ ]*\/)?git$/) return
-      for (i++; i <= n && W[d, i] ~ /^-/; i++)
-        if (W[d, i] ~ /^(-C|-c|--git-dir|--work-tree|--namespace|--exec-path|--config-env)$/) i++
-      if (i > n || W[d, i] != "push") return
-      for (i++; i <= n; i++) {
-        t = W[d, i]
-        if (t ~ /^(-[a-np-zA-Z0-9]*o|--push-option|--repo|--receive-pack|--exec)$/ && t !~ /^-[a-np-zA-Z0-9]*f/) { i++; continue }
-        if (t == "--force" || t == "--mirror" || t ~ /^-[a-np-zA-Z0-9]*f/ || t ~ /^\+./) forced = 1
+    BEGIN { d = 0; base = 0; hd = 0; hn = 0; body = 0; inbody = 0; cont = 0 }
+    function judge(   g, i, n, t) {
+      n = N[d]
+      for (g = 1; g <= n; g++) {
+        if (W[d, g] !~ /^(.*[\/\\])?git(\.exe)?$/) continue
+        for (i = g + 1; i <= n && W[d, i] ~ /^-/; i++)
+          if (W[d, i] ~ /^(-C|-c|--git-dir|--work-tree|--namespace|--exec-path|--config-env|--attr-source|--super-prefix)$/) i++
+        if (i > n || W[d, i] != "push") continue
+        for (i++; i <= n; i++) {
+          t = W[d, i]
+          if (t ~ /^(-[a-np-zA-Z0-9]*o|--push-option|--repo|--receive-pack|--exec)$/ && t !~ /^-[a-np-zA-Z0-9]*f/) { i++; continue }
+          if (t == "--force" || t ~ /^--m/ || t ~ /^-[a-np-zA-Z0-9]*f/ || t ~ /^\+./) forced = 1
+        }
       }
     }
     function endw() {
@@ -230,7 +231,7 @@ _forced_push() {
           if (w[d] ~ /^[0-9]*$/) { w[d] = ""; has[d] = 0 } else endw()
           redir[d] = 1
           t = substr(line, i)
-          if (!body && t !~ /^<<</ && match(t, /^<<-?[ \t]*[^ \t;|&<>()]+/)) {
+          if (!body && t !~ /^<<</ && match(t, /^<<-?[ \t]*[^ \t;|&<>()0-9][^ \t;|&<>()]*/)) {
             t = substr(t, 1, RLENGTH); i += RLENGTH - 1
             dash[++hn] = (t ~ /^<<-/); sub(/^<<-?[ \t]*/, "", t)
             gsub(/["\047\\]/, "", t); delim[hn] = t; redir[d] = 0
@@ -250,17 +251,22 @@ _forced_push() {
       return 0
     }
     function finish() { while (d > base) { endcmd(); d-- } }
+    function endbody() { finish(); base = keep; inbody = 0 }
     {
-      if (hd < hn) {
+      # A heredoc starts once its own command line ends, continuations included.
+      if (hd < hn && !cont) {
         t = $0; if (dash[hd + 1]) sub(/^\t+/, "", t)
-        if (t == delim[hd + 1]) { hd++; next }
-        keep = base; base = d; body = 1; open(); scan($0); finish(); body = 0; base = keep
+        if (t == delim[hd + 1]) { if (inbody) endbody(); hd++; next }
+        if (!inbody) { keep = base; base = d; open(); inbody = 1 }
+        body = 1; more = scan($0); body = 0
+        if (!more) endbody()
         next
       }
-      if (scan($0)) next
+      cont = scan($0)
+      if (cont) next
       if (q[d] != "") add("\n"); else endcmd()
     }
-    END { finish(); endcmd(); exit forced ? 3 : 0 }' || rc=$?
+    END { if (inbody) endbody(); finish(); endcmd(); exit forced ? 3 : 0 }' || rc=$?
   [ "$rc" -ne 0 ]
 }
 
@@ -562,7 +568,9 @@ validate_command() {
 
   # === CATEGORY 10: Forced push ===
   # The native deny rules are prefixes and miss a flag placed after the branch.
-  if _forced_push "$CMD_STRIPPED"; then
+  # Raw command, not CMD_STRIPPED: that strip can leave a quote open, which would
+  # hide a push chained after the commit.
+  if _forced_push "$CMD"; then
     printf '%s\n' "BLOCKED: Forced push (-f, --force, --mirror or +ref) can erase commits on the remote. Use --force-with-lease, or ask the user to run it."
     return 1
   fi

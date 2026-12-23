@@ -655,6 +655,24 @@ assert_allow() {
     done
 }
 
+@test "policy-dc: denies a forced push after a commit message, a heredoc or an unusual prefix" {
+    local c
+    for c in $'git commit -m "$(cat <<\'EOF\'\nfix: the "don\'t" case\nEOF\n)"\ngit push origin main --force' \
+             "git commit -m 'fix: 5\" disk' && git push origin main --force" \
+             'git commit -m "$(printf "%s" "it'"'"'s")" && git push -f' \
+             $'bash <<EOF\ngit push \\\n --force\nEOF' \
+             $'x=$((1<<4))\ngit push origin main \\\n --force' \
+             $'cat <<EOF; git push origin main \\\n --force\nx\nEOF' \
+             $'cat <<EOF\nx \\\nEOF\ngit push -f' \
+             'git push --mirro origin' 'function f { git push -f; }' \
+             'find . -exec git push -f \;' 'mise exec -- git push -f' 'A+=1 git push -f' \
+             'coproc git push -f' 'git --attr-source HEAD push -f' \
+             '"/opt/my tools/git" push origin main --force' 'git.exe push origin main --force'; do
+        run_policy "$c"
+        [ "$status" -eq 1 ] || { echo "allowed: $c" >&2; return 1; }
+    done
+}
+
 @test "policy-dc: allows text naming a forced push across lines, and flags of other commands" {
     local c
     for c in $'gh pr create --body "first line\ngit push origin main --force\nlast"' \
@@ -662,7 +680,7 @@ assert_allow() {
              'git push -o +x origin main' 'git push -uo -f origin main' 'git push --push-option -f' \
              'git push --repo +x' 'git push --receive-pack -f origin' \
              'git push origin main > f' 'git push origin main 2>-f' 'git log $(git push) -f' \
-             'echo $(git rev-parse HEAD) git push -f' $'git push origin main\nrm -f x' \
+             'x=$((1<<4))'$'\ngh pr create --body "a\ngit push -f\n"' 'grep -rn "git push -f" docs' $'git push origin main\nrm -f x' \
              'timeout 60 git push origin main' 'git push origin "$b" --force-with-lease="$b:$(git rev-parse x)"'; do
         run_policy "$c"
         [ "$status" -eq 0 ] || { echo "blocked: $c -> $output" >&2; return 1; }
@@ -675,6 +693,10 @@ assert_allow() {
     run_policy '{"tool_name":"Bash","tool_input":{"command":"git fetch && git push origin main -f","description":"x"}}'
     assert_deny
     run_policy '{"tool_name":"Bash","tool_input":{"command":"git push origin \"+main\""}}'
+    assert_deny
+    run_policy "{\"tool_input\":{\"command\":\"git push origin '+main'\"}}"
+    assert_deny
+    run_policy '{"tool_input":{"command":"(git push origin main --force)"}}'
     assert_deny
     run_policy '{"tool_name":"Bash","tool_input":{"command":"git push --force-with-lease origin fix/a-f"}}'
     assert_allow
