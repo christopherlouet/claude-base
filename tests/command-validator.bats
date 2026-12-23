@@ -388,7 +388,7 @@ EOF"
 }
 
 # Granular opt-out: SKIP_NO_VERIFY_CHECK disables ONLY category 9, keeping the
-# other 8 security categories active (unlike the blunt SKIP_COMMAND_VALIDATOR).
+# other 9 security categories active (unlike the blunt SKIP_COMMAND_VALIDATOR).
 @test "command-validator: SKIP_NO_VERIFY_CHECK=1 allows git commit --no-verify" {
     local json
     json=$(jq -n '{tool_name:"Bash", tool_input:{command:"git commit --no-verify -m x"}}')

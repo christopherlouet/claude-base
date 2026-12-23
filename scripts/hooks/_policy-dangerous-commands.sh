@@ -2,7 +2,7 @@
 # =============================================================================
 # _policy-dangerous-commands.sh — Harness-neutral core of the command guard
 # =============================================================================
-# CORE side of the core/shell split (specs/agnostic-core/). Holds the 9
+# CORE side of the core/shell split (specs/agnostic-core/). Holds the 10
 # dangerous-command categories and the whole verdict logic; contains NO
 # harness plumbing (no stdin envelope, no exit-2, no hook JSON). The Claude
 # Code shell is scripts/hooks/command-validator.sh; a future harness shell
@@ -156,6 +156,58 @@ _pq_advance() {
     fi
   done
   return 0
+}
+
+# _forced_push <command>
+# Return 0 when a `git push` in command position carries -f, --force or a
+# +refspec, wherever it sits. Each word is read on its own, so --force-with-lease
+# and a branch named a+b pass. A quoted string that holds a space is text (a PR
+# body, a grep pattern) and is blanked before the split, unless it runs a
+# command itself ("$(…)"). In an option cluster, what follows `o` is its value.
+# Backticks do not open a command here: in agent commands they are Markdown in a
+# heredoc (all 3 false blocks over 1,130 real push commands, 2026-12-23).
+# Out of scope, like the rest of this file: `bash -c "…"`, aliases, variables.
+_forced_push() {
+  case "$1" in *git*push*) ;; *) return 1 ;; esac
+  # awk's exit status is the verdict: 3 = forced. Any other failure (awk missing)
+  # must not read as "not forced", so only 0 allows.
+  local +x rc=0
+  printf '%s\n' "$1" | awk '
+    function judge(seg,   w, n, i, t) {
+      n = split(seg, w, /[ \t]+/)
+      i = 1
+      while (i <= n && (w[i] == "" || w[i] ~ /^([A-Za-z_][A-Za-z0-9_]*=.*|[!{]|then|do|else|elif|if|while|until|time|command|exec|env|nohup|nice|timeout|[0-9]+[smh]?)$/)) i++
+      if (w[i] !~ /^(.*\/)?git$/) return
+      for (i++; i <= n && w[i] ~ /^-/; i++)
+        if (w[i] ~ /^(-C|-c|--git-dir|--work-tree|--namespace|--exec-path|--config-env)$/) i++
+      if (w[i] != "push") return
+      for (i++; i <= n; i++) {
+        t = w[i]
+        if (t ~ /^#/) return
+        if (t == "--force" || t ~ /^-[a-np-zA-Z0-9]*f/ || t ~ /^\+./) forced = 1
+      }
+    }
+    {
+      line = held $0; held = ""
+      if (line ~ /\\$/) { held = substr(line, 1, length(line) - 1) " "; next }
+      scan(line)
+    }
+    function scan(line,   out, q, n, seg, i) {
+      out = ""
+      while (match(line, /"[^"]*"|\047[^\047]*\047/)) {
+        q = substr(line, RSTART + 1, RLENGTH - 2)
+        if (q ~ /[ \t]/ && !(substr(line, RSTART, 1) == "\"" && index(q, "$("))) q = "Q"
+        out = out substr(line, 1, RSTART - 1) q
+        line = substr(line, RSTART + RLENGTH)
+      }
+      out = out line
+      gsub(/[0-9]*>&[0-9-]*/, " ", out)
+      gsub(/&>/, ">", out)
+      n = split(out, seg, /[;|&()]/)
+      for (i = 1; i <= n; i++) judge(seg[i])
+    }
+    END { if (held != "") scan(held); exit forced ? 3 : 0 }' || rc=$?
+  [ "$rc" -ne 0 ]
 }
 
 validate_command() {
@@ -452,6 +504,13 @@ validate_command() {
       printf '%s\n' "BLOCKED: 'git commit -n' (no-verify) bypasses the pre-commit gate. Fix the failing check instead of skipping it."
       return 1
     fi
+  fi
+
+  # === CATEGORY 10: Forced push ===
+  # The native deny rules are prefixes and miss a flag placed after the branch.
+  if _forced_push "$CMD_STRIPPED"; then
+    printf '%s\n' "BLOCKED: Forced push (-f, --force or +ref) can erase commits on the remote. Use --force-with-lease, or ask the user to run it."
+    return 1
   fi
 
   # All checks passed

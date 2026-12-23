@@ -44,7 +44,7 @@ tests-first, an audit report, a clean PR) are things a native session never make
 |------|------------------|--------------|---------|
 | **Main-branch protection** | committing straight to `main` | PreToolUse (auto-branch) | No |
 | **Secret scan** | a hardcoded key/token reaching the repo (writes only: reading `.env` or another secrets file is deliberately not blocked, and its content reaches the transcript) | PreToolUse `secret-scan.sh` (built-in, zero-dep) | No |
-| **Command validator** | fork bombs, `curl \| sh`, `--no-verify` gate-bypass, … | PreToolUse + PreSkillShellCommand `command-validator.sh` | No |
+| **Command validator** | fork bombs, `curl \| sh`, `--no-verify` gate-bypass, forced `git push`, … | PreToolUse + PreSkillShellCommand `command-validator.sh` | No |
 | **Destructive-op confirm** | `DROP`/`TRUNCATE`/`rm -rf` data loss via a command | PreToolUse + PreSkillShellCommand destructive guard | No |
 | **Destructive-migration** | destructive DDL written into a migration *file* | PreToolUse `destructive-migration.sh` | No |
 | **Config-protection** | weakening a linter/formatter config (ESLint, Prettier, Biome, Ruff, markdownlint — not tsconfig or pyproject) to silence a check | PreToolUse `config-protection.sh` | No |
@@ -61,9 +61,10 @@ The three Bash safety guards are therefore wired on `PreSkillShellCommand` as we
 `.claude/settings.json` also ships native `permissions.deny` rules. They are a real refusal — not
 a hook — and they cover things no foundation hook does: `git reset --hard`, `git clean -fdx`,
 `git push --force`. Keep them. They are prefixes, though: the push rules need the flag right after
-`push` or `push origin`, and `git push origin main --force` or `git push origin +main` is refused
-neither by them nor by the command validator (validator run on 2026-12-23). On the hosting side, a
-protected branch is what refuses every form.
+`push` or `push origin`. The command validator refuses the rest: `-f`, `--force` or a `+ref`
+wherever it sits in a `git push` (`--force-with-lease` passes). A push hidden in `bash -c "…"`, an
+alias or a variable still gets through. On the hosting side, a protected branch is what refuses
+every form.
 
 But **do not read coverage into a deny rule without checking its shape.** Measured on this
 repository (2026-09-01, `specs/guardrail-cleanup/native-coverage.md`): the Bash deny matcher is
