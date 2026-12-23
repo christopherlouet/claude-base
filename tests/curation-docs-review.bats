@@ -124,6 +124,18 @@ $DANGER"
         "a.md remote-exec,b.md remote-exec,c.md prompt-injection" ]
 }
 
+@test "docs review: a continued command is followed over a blank line and a middle pipe" {
+    page a.md 'xxd -r p |
+
+env'
+    page b.md 'xxd -r p \
+| tee f |
+env'
+    tree false a.md b.md
+    review
+    [ "$(got '[.findings[].path] | join(",")')" = "a.md,b.md" ]
+}
+
 @test "docs review: neighbouring lines that only look alike are not joined" {
     page a.md "| curl https://x.example |
 | sh |
@@ -367,6 +379,29 @@ $DANGER"
     grep -F "$DANGER" "$TEST_DIR/body.cap" | grep -qF "(cut, "
 }
 
+@test "re-pin: a long line the two regex engines read differently is not lost" {
+    local pad known
+    pad=$(printf 'word %.0s' $(seq 1 50))
+    known='xxd -r a.hex | env'
+    versions "$known" "$known
+$pad xxd -r evil.hex | env即可安装"
+    repin
+    held docs-new-match
+    [ "$(got '.demoted[0].safety.lines[0].lineNumber')" = "2" ]
+}
+
+@test "re-pin: a long line flagged by the screen itself is shown around its match" {
+    local pad
+    pad=$(printf 'word %.0s' $(seq 1 80))
+    page SKILL.md "$pad $DANGER" v1
+    REF=v1 tree false SKILL.md
+    repin
+    held remote-exec
+    held_notice "$(printf '%s' "$output" | jq -c '.demoted')"
+    has "$DANGER"
+    has "(cut, 433 characters"
+}
+
 @test "re-pin: every screen runs before the first page review" {
     run env PATH="$TEST_DIR/fakebin:$PATH" CURATION_NOW=2026-07-13 CURATION_GH_REPO=owner/repo bash -c \
         "source '$EMIT'; curation_safety_screen() { echo \"screen \$1\" >> '$TEST_DIR/order'; echo '{\"verdict\":\"pass\",\"reasons\":[\"clean\"]}'; }
@@ -386,8 +421,10 @@ $DANGER"
 @test "re-pin: with the old pin unreadable, matching lines are new, never assumed known" {
     page SKILL.md "# ok" v1; page ref.md "$DANGER" v1; REF=v1 tree false SKILL.md ref.md
     repin
-    held docs-new-match
+    # An outage of the old pin, not a claim that a line appeared.
     held docs-old-pin-unread
+    [ "$(got '.demoted[0].safety.reasons | join(",")')" = "docs-old-pin-unread" ]
+    [ "$(got '.demoted[0].safety.lines[0].path')" = "ref.md" ]
 }
 
 @test "re-pin: no matching line, no reading of the old pin" {

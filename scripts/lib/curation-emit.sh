@@ -236,7 +236,7 @@ _repin_hold() {
               linesTotal: (.findingsTotal // 0),
               lines: [(.findings // [])[0:5][] | {path: .path[0:160], category, lineNumber}
                   + ((.matchAt // 0) as $at | (if $at > 40 then $at - 40 else 0 end) as $from
-                     | {line: .line[$from:$from + 200], lineLength: (.line | length)})]}}'
+                     | {line: .line[$from:$from + 200], lineLength: (.lineLength // (.line | length))})]}}'
     } | jq -cs '.[0] + [.[1]]'
 }
 
@@ -262,8 +262,13 @@ _repin_docs_gate() {
         if ! printf '%s' "$lines" | jq -e 'type == "array"' >/dev/null 2>&1; then
             hold+=("docs-review-failed"); lines='[]'
         elif [ "$lines" != "[]" ]; then
-            hold+=("docs-new-match")
-            [ "$(printf '%s' "$old" | jq '.gaps | length')" -eq 0 ] || hold+=("docs-old-pin-unread")
+            # Without the whole old pin these lines may all be known: say that it
+            # could not be read, not that they appeared.
+            if [ "$(printf '%s' "$old" | jq '.gaps | length')" = "0" ]; then
+                hold+=("docs-new-match")
+            else
+                hold+=("docs-old-pin-unread")
+            fi
         fi
     fi
     printf '%s\n%s' "$lines" "$new" \

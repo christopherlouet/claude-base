@@ -379,8 +379,13 @@ _curation_scan_findings() {
                 # Where the match starts, so that a display cut can show it. Not
                 # looked for past 2000 characters: the engine could take minutes.
                 | (if ($l | length) > 160 and ($l | length) <= 2000
-                   then (try ($l | match($re; "i").offset) catch null) else null end) as $at
-                | if $at != null then . + {matchAt:$at} else . end
+                   then (try ([$l | match($re; "i").offset] | first) catch null) else null end) as $at
+                # `first` of an array: jq and grep can disagree on a match, and no
+                # offset must mean "unknown", never drop the finding.
+                | (if ($l | length) > $w and ($at // 0) > 40 then $at - 40 else 0 end) as $from
+                | .line = $l[$from:$from + $w]
+                | if ($l | length) > $w then . + {lineLength:($l | length)} else . end
+                | if $at != null then . + {matchAt:($at - $from)} else . end
                 | if $j == 1 then . + {lineNumber:null, joinedCommand:true, joinedIndex:$n}
                   else . + {lineNumber:$n} end'
     done
@@ -1308,10 +1313,12 @@ _curation_unwrap() {
         function strip(s) { sub(/^[ \t]*([>*+-][ \t]+|#+[ \t]+)*/, "", s); return s }
         {
             sub(/\r$/, "")
-            if (cmd != "") {
+            # After a pipe the shell skips blank lines, and a line that starts with
+            # a pipe is a table row only when no command is waiting for its end.
+            if (cmd != "" && !(cmd ~ /\|[ \t]*$/ && strip($0) ~ /^[ \t>]*$/)) {
                 cmd = cmd " " strip($0)
-                if (!goes_on($0)) { print cmd; cmd = "" }
-            } else if (goes_on($0)) cmd = $0
+                if (!goes_on($0, 1)) { print cmd; cmd = "" }
+            } else if (cmd == "" && goes_on($0, 0)) cmd = $0
             if (cmd != "") sub(/\\[ \t]*$/, "", cmd)
             if (tail != "") print tail " " substr(strip($0), 1, 80)
             tail = ""
@@ -1323,7 +1330,9 @@ _curation_unwrap() {
             }
         }
         END { if (cmd != "") print cmd }
-        function goes_on(s) { return s ~ /\\[ \t]*$/ || (s ~ /\|[ \t]*$/ && s !~ /^[ \t>]*\|/) }
+        function goes_on(s, pending) {
+            return s ~ /\\[ \t]*$/ || (s ~ /\|[ \t]*$/ && (pending || s !~ /^[ \t>]*\|/))
+        }
     '
 }
 
