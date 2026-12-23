@@ -583,6 +583,43 @@ EOF2
     done
 }
 
+@test "detect_security_drift: every guard chained in one command is compared, on both events" {
+    skip_if_no_jq
+    mkdir -p "$TEST_DIR/.claude" "$TEST_DIR/scripts/hooks"
+    : > "$TEST_DIR/scripts/hooks/command-validator.sh"
+    : > "$TEST_DIR/scripts/hooks/destructive-ops.sh"
+    local one='bash scripts/hooks/command-validator.sh'
+    local both="$one && bash scripts/hooks/destructive-ops.sh"
+    local tpl='{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"command":"%s","onFailure":"block"}]}],"PreSkillShellCommand":[{"matcher":"Bash","hooks":[{"command":"%s","onFailure":"block"}]}]}}'
+    # shellcheck disable=SC2059  # the template is the format
+    printf "$tpl" "$both" "$one" > "$TEST_DIR/.claude/settings.json"
+    run detect_security_drift "$TEST_DIR"
+    [[ "$output" == *"hook-skill-shell: destructive-ops.sh "* ]] || { echo "missed the chained guard: $output" >&2; return 1; }
+    # shellcheck disable=SC2059
+    printf "$tpl" "$both" "$both" > "$TEST_DIR/.claude/settings.json"
+    run detect_security_drift "$TEST_DIR"
+    [[ "$output" != *"hook-skill-shell"* ]]
+}
+
+@test "detect_security_drift: a skill-shell guard that cannot refuse every command is a gap" {
+    skip_if_no_jq
+    mkdir -p "$TEST_DIR/.claude" "$TEST_DIR/scripts/hooks"
+    : > "$TEST_DIR/scripts/hooks/command-validator.sh"
+    local x
+    # %s = extra members of the PreSkillShellCommand hook.
+    local tpl='{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"command":"bash scripts/hooks/command-validator.sh","onFailure":"block"}]}],"PreSkillShellCommand":[{"matcher":"Bash","hooks":[{%s"command":"bash scripts/hooks/command-validator.sh","onFailure":"block"}]}]}}'
+    for x in '"async":true,' '"if":"Bash(git:*)",'; do
+        # shellcheck disable=SC2059  # the template is the format
+        printf "$tpl" "$x" > "$TEST_DIR/.claude/settings.json"
+        run detect_security_drift "$TEST_DIR"
+        [[ "$output" == *"hook-skill-shell: command-validator.sh "* ]] || { echo "missed: $x" >&2; return 1; }
+    done
+    # shellcheck disable=SC2059
+    printf "$tpl" '"async":false,' > "$TEST_DIR/.claude/settings.json"
+    run detect_security_drift "$TEST_DIR"
+    [[ "$output" != *"hook-skill-shell"* ]]
+}
+
 @test "detect_security_drift: flags PreSkillShellCommand guards that carry no onFailure" {
     skip_if_no_jq
     mkdir -p "$TEST_DIR/.claude" "$TEST_DIR/scripts/hooks"

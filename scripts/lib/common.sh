@@ -1239,7 +1239,8 @@ detect_security_drift() {
         # not called for it (measured 2026-12-22 on 2.1.356).
         # An entry counts only if its matcher covers Bash, by Claude Code's rules:
         # plain names are an exact list split on | or a comma, anything else is an
-        # unanchored regex.
+        # unanchored regex. On the new event it must also be able to refuse every
+        # command: an async hook refuses nothing, an `if` narrows it to some.
         local gaps
         gaps=$(jq -r '
             def bash: (.matcher // "") as $m
@@ -1247,9 +1248,11 @@ detect_security_drift() {
                   elif ($m | test("^[A-Za-z0-9_, |-]+$"))
                   then ($m | split("[|,]"; null) | map(gsub("^ +| +$"; "")) | index("Bash") != null)
                   else (try ($m as $re | "Bash" | test($re)) catch false) end;
-            def guards($e): [.hooks[$e][]? | select(bash) | (.hooks // [])[] | (.command // "")
-                | capture("scripts/hooks/(?<s>(command-validator|destructive-ops|bash-write-guard)\\.sh)").s];
-            (guards("PreToolUse") - guards("PreSkillShellCommand")) | unique | join(", ")' "$settings" 2>/dev/null || true)
+            def names: (.command // "")
+                | capture("scripts/hooks/(?<s>(command-validator|destructive-ops|bash-write-guard)\\.sh)"; "g").s;
+            def hooks($e): .hooks[$e][]? | select(bash) | (.hooks // [])[];
+            ([hooks("PreToolUse") | names]
+             - [hooks("PreSkillShellCommand") | select(.async != true and (has("if") | not)) | names]) | unique | join(", ")' "$settings" 2>/dev/null || true)
         if [ -n "$gaps" ]; then
             printf 'hook-skill-shell: %s not wired on PreSkillShellCommand — shell a skill injects as it loads bypasses it; needs Claude Code 2.1.332+ (older versions warn about the event at start), re-sync with `update --settings --hook-scripts`\n' "$gaps"
             count=$((count + 1))

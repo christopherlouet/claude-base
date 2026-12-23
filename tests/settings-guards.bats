@@ -398,7 +398,18 @@ INJECTED_GUARDS="command-validator.sh destructive-ops.sh bash-write-guard.sh"
 
 # An injection is live even inside a code fence: the example in writing-skills
 # ran `gh pr diff` on every load (measured 2026-12-22).
-live_injection() { grep -rnE '(^|[[:space:]])!`[^`]+`|^[[:space:]]*```!' "$@"; }
+# Same two patterns as the CLI (read in 2.1.356): neither is bound to one line,
+# and the fence is not bound to the start of one. perl, not `grep -Pzo`: BSD grep
+# has no -P. Exit 0 = found, 1 = none, 2 = missing path.
+live_injection() {
+    local p
+    for p in "$@"; do [ -e "$p" ] || { echo "no such path: $p" >&2; return 2; }; done
+    find "$@" -type f -exec perl -0777 -ne '
+        while (/(?<!\S)!`[^`]+`|```!\s*\n?.*?\n?```/sg) {
+            my $l = 1 + (substr($_, 0, $-[0]) =~ tr/\n//);
+            print "$ARGV:$l: $&\n";
+        }' {} + | grep .
+}
 
 @test "injected shell: no shipped skill or command injects any (an example in a code fence is live)" {
     run live_injection "$BASE_DIR/.claude/skills" "$BASE_DIR/.claude/commands"
@@ -407,16 +418,22 @@ live_injection() { grep -rnE '(^|[[:space:]])!`[^`]+`|^[[:space:]]*```!' "$@"; }
 }
 
 @test "injected shell: the injection scanner is not vacuous" {
-    local f="$BATS_TEST_TMPDIR/s.md"
-    printf -- '- Diff: !`gh pr diff`\n' > "$f"
-    run live_injection "$f"
-    [ "$status" -eq 0 ]
-    printf '```!\nls\n```\n' > "$f"
-    run live_injection "$f"
-    [ "$status" -eq 0 ]
-    printf '| `npm ERR!`, `ERESOLVE` |\n' > "$f"
-    run live_injection "$f"
-    [ "$status" -eq 1 ]
+    local f="$BATS_TEST_TMPDIR/s.md" live inert
+    # Every form Claude Code runs: inline (also over several lines), and a bang
+    # fence anywhere on a line, so in a list item or a quote too.
+    for live in '- Diff: !`gh pr diff`' '!`ls`' 'x !`ls\n-la`' '```!\nls\n```' \
+                '- ```!\n  ls\n  ```' '> ```!\n> ls\n> ```' 'text ```! ls ```'; do
+        printf -- "$live\n" > "$f"
+        run live_injection "$f"
+        [ "$status" -eq 0 ] || { echo "missed: $live" >&2; return 1; }
+    done
+    for inert in '| `npm ERR!`, `ERESOLVE` |' '```bash\nls\n```' 'a!`ls`'; do
+        printf -- "$inert\n" > "$f"
+        run live_injection "$f"
+        [ "$status" -eq 1 ] || { echo "false alarm: $inert" >&2; return 1; }
+    done
+    run live_injection "$BATS_TEST_TMPDIR/absent"
+    [ "$status" -eq 2 ]
 }
 
 # =============================================================================
