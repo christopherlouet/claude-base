@@ -609,7 +609,7 @@ gitleaks detect --no-git --source .
 | `acceptEdits` | CI pipeline, automated reviews | Accepts modifications without confirmation |
 | Explicit deny list | All team projects | Blocks defined destructive commands |
 
-The foundation's deny list blocks by default: `git push --force`, `git reset --hard`, `rm -rf`, `sudo`, `chmod 777`, and shutdown operations. Pipe-to-shell patterns (`curl URL | bash`) are blocked by a separate layer: the command-validator PreToolUse hook (category 2 of its 9 risk categories).
+The foundation's deny list blocks by default: `git push --force`, `git reset --hard`, `rm -rf`, `sudo`, `chmod 777`, and shutdown operations. Pipe-to-shell patterns (`curl URL | bash`) are blocked by a separate layer: the command-validator PreToolUse hook (category 2 of its 10 risk categories).
 
 ### Security checklist for team repos
 

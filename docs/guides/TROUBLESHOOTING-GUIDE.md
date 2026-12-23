@@ -165,7 +165,7 @@ Check the local configuration (`.prettierrc`, `pyproject.toml`, `.editorconfig`)
 
 ### Command validator blocking a legitimate command
 
-The `Command validator` hook analyzes 9 risk categories. Some valid commands may match a dangerous pattern.
+The `Command validator` hook analyzes 10 risk categories. Some valid commands may match a dangerous pattern.
 
 **Identify why the command is blocked:**
 

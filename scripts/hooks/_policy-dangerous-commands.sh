@@ -2,7 +2,7 @@
 # =============================================================================
 # _policy-dangerous-commands.sh — Harness-neutral core of the command guard
 # =============================================================================
-# CORE side of the core/shell split (specs/agnostic-core/). Holds the 9
+# CORE side of the core/shell split (specs/agnostic-core/). Holds the 10
 # dangerous-command categories and the whole verdict logic; contains NO
 # harness plumbing (no stdin envelope, no exit-2, no hook JSON). The Claude
 # Code shell is scripts/hooks/command-validator.sh; a future harness shell
@@ -156,6 +156,124 @@ _pq_advance() {
     fi
   done
   return 0
+}
+
+# _forced_push <command>
+# Return 0 when a `git push` carries -f, --force, --mirror
+# or a +refspec, wherever it sits. The command is read character by character,
+# as the shell does (quotes, escapes, $(…), redirections, comments, heredocs):
+# a first version split it with regexes and a review got a forced push past it
+# in seven ways (2026-12-23). Text is not a command: a quoted PR body or grep
+# pattern naming one passes. Outside quotes, git may be any word, not only the
+# first: listing the prefixes that can precede it (timeout, xargs, find -exec…)
+# always missed one. The cost is `echo git push -f` being refused.
+# A heredoc body is read only when a shell is on its opening line (`bash <<EOF`,
+# `cat <<EOF | sh`); elsewhere it is text, such as a commit message.
+# In an option cluster, what follows `o` is its value.
+# This guards against an accident, not an evasion. Known to pass: `bash -c "…"`,
+# aliases, variables and other expansions ({+main,}, ${F:+--force}), a push
+# inside backticks, a script written by a heredoc then run, a `case` inside a
+# quoted "$(…)", and what follows a heredoc whose delimiter starts with a digit
+# or whose opening line leaves a quote open.
+_forced_push() {
+  case "$1" in *git*push*) ;; *) return 1 ;; esac
+  # A command starting with {" is raw JSON, passed whole by a harness that could
+  # not parse it, with the command inside one quoted string. Match loosely there,
+  # an extra block beats a bypass.
+  if [[ "$1" =~ ^\{[[:space:]]*\" ]]; then
+    grep -qE "git([^;&|]|>&|&>)*push([^;&|]|>&|&>)*([[:space:]\"']|\\\\[nt])(--force|--m[a-z]*|-[a-np-zA-Z0-9]*f[a-zA-Z0-9]*|\\+[^[:space:]]+)([^a-zA-Z0-9-]|\$)" <<<"$1"
+    [ $? -ne 1 ]; return $?  # only "ran, no match" allows
+  fi
+  # awk's exit status is the verdict: 3 = forced. Any other failure (awk missing)
+  # must not read as "not forced", so only 0 allows.
+  # State per nesting level d: q quote, w word being read, has it started,
+  # W/N finished words of the current command, redir = next word is a file name.
+  local +x rc=0
+  printf '%s\n' "$1" | LC_ALL=C awk '
+    BEGIN { d = 0; base = 0; hd = 0; hn = 0; body = 0; inbody = 0; cont = 0 }
+    function judge(   g, i, n, t) {
+      n = N[d]
+      for (g = 1; g <= n; g++) {
+        if (W[d, g] !~ /^(.*[\/\\])?git(\.exe)?$/) continue
+        for (i = g + 1; i <= n && W[d, i] ~ /^-/; i++)
+          if (W[d, i] ~ /^(-C|-c|--git-dir|--work-tree|--namespace|--exec-path|--config-env|--attr-source|--super-prefix)$/) i++
+        if (i > n || W[d, i] != "push") continue
+        for (i++; i <= n; i++) {
+          t = W[d, i]
+          if (t ~ /^(-[a-np-zA-Z0-9]*o|--push-option|--repo|--receive-pack|--exec)$/ && t !~ /^-[a-np-zA-Z0-9]*f/) { i++; continue }
+          if (t == "--force" || t ~ /^--m/ || t ~ /^-[a-np-zA-Z0-9]*f/ || t ~ /^\+./) forced = 1
+        }
+      }
+    }
+    function endw() {
+      if (has[d]) { if (redir[d]) redir[d] = 0; else W[d, ++N[d]] = w[d] }
+      w[d] = ""; has[d] = 0
+    }
+    function endcmd() { endw(); judge(); N[d] = 0; redir[d] = 0 }
+    function open() { d++; q[d] = ""; w[d] = ""; has[d] = 0; N[d] = 0; redir[d] = 0 }
+    # Capped: no word that matters is longer, and appending without a bound made
+    # one 200 KB quoted string quadratic.
+    function add(c) { if (length(w[d]) < 300) w[d] = w[d] c; has[d] = 1 }
+    # Read one line; return 1 when a backslash continues it on the next.
+    function scan(line,   i, len, c, nx, t) {
+      len = length(line)
+      for (i = 1; i <= len; i++) {
+        c = substr(line, i, 1); nx = substr(line, i + 1, 1)
+        if (q[d] == "s") { if (c == "\047") q[d] = ""; else add(c); continue }
+        if (c == "\\") { if (i == len) return 1; add(nx); i++; continue }
+        if (q[d] == "a") { if (c == "\047") q[d] = ""; else add(c); continue }
+        if (c == "$" && nx == "(") { add("Q"); open(); i++; continue }
+        if (q[d] == "d") { if (c == "\"") q[d] = ""; else add(c); continue }
+        if (c == "`") { if (q[d] == "b") q[d] = ""; else { add("Q"); q[d] = "b" }; continue }
+        if (q[d] == "b" || (c == "$" && nx == "\"")) continue
+        if (c == "$" && nx == "\047") { q[d] = "a"; has[d] = 1; i++; continue }
+        if (c == "\047") { q[d] = "s"; has[d] = 1; continue }
+        if (c == "\"") { q[d] = "d"; has[d] = 1; continue }
+        if (c == "#" && !has[d]) return 0
+        if (c == " " || c == "\t") { endw(); continue }
+        if (c == "<" || c == ">") {
+          if (w[d] ~ /^[0-9]*$/) { w[d] = ""; has[d] = 0 } else endw()
+          redir[d] = 1
+          t = substr(line, i)
+          if (!body && t !~ /^<<</ && match(t, /^<<-?[ \t]*[^ \t;|&<>()0-9][^ \t;|&<>()]*/)) {
+            t = substr(t, 1, RLENGTH); i += RLENGTH - 1
+            dash[++hn] = (t ~ /^<<-/); sub(/^<<-?[ \t]*/, "", t)
+            gsub(/["\047\\]/, "", t); delim[hn] = t
+            code[hn] = (line ~ /(^|[^A-Za-z0-9_.-])(ba|z|da|k|s)?sh([^A-Za-z0-9_.-]|$)/); redir[d] = 0
+          } else if (match(t, /^[<>&|]+/)) i += RLENGTH - 1
+          continue
+        }
+        if (c == "(") {
+          if (has[d] && nx == ")") { i++; endcmd(); continue }
+          if (has[d] || redir[d]) add("Q"); else endcmd()
+          open(); continue
+        }
+        if (c == ")") { endcmd(); if (d > base) d--; continue }
+        if (c == "&" && nx == ">") { endw(); continue }
+        if (c == ";" || c == "|" || c == "&") { endcmd(); continue }
+        add(c)
+      }
+      return 0
+    }
+    function finish() { while (d > base) { endcmd(); d-- } }
+    function endbody() { finish(); base = keep; inbody = 0 }
+    {
+      # A heredoc starts once its own command line ends, continuations included.
+      if (hd < hn && !cont) {
+        t = $0; if (dash[hd + 1]) sub(/^\t+/, "", t)
+        if (t == delim[hd + 1]) { if (inbody) endbody(); hd++; next }
+        if (!code[hd + 1]) next
+        if (!inbody) { keep = base; base = d; open(); inbody = 1 }
+        body = 1; more = scan($0); body = 0
+        if (!more) endbody()
+        next
+      }
+      cont = scan($0)
+      if (cont) next
+      if (q[d] != "") add("\n"); else endcmd()
+    }
+    END { if (inbody) endbody(); finish(); endcmd(); exit forced ? 3 : 0 }' || rc=$?
+  [ "$rc" -ne 0 ]
 }
 
 validate_command() {
@@ -452,6 +570,15 @@ validate_command() {
       printf '%s\n' "BLOCKED: 'git commit -n' (no-verify) bypasses the pre-commit gate. Fix the failing check instead of skipping it."
       return 1
     fi
+  fi
+
+  # === CATEGORY 10: Forced push ===
+  # The native deny rules are prefixes and miss a flag placed after the branch.
+  # Raw command, not CMD_STRIPPED: that strip can leave a quote open, which would
+  # hide a push chained after the commit.
+  if _forced_push "$CMD"; then
+    printf '%s\n' "BLOCKED: Forced push (-f, --force, --mirror or +ref) can erase commits on the remote. Use --force-with-lease, or ask the user to run it."
+    return 1
   fi
 
   # All checks passed

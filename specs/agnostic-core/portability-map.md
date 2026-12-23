@@ -12,7 +12,7 @@ Classification values:
 | File | Classification | Core / notes |
 |------|----------------|--------------|
 | `_core-helpers.sh` | core | `strip_msg_values` (single canonical copy) |
-| `_policy-dangerous-commands.sh` | core | `validate_command` — 9 categories |
+| `_policy-dangerous-commands.sh` | core | `validate_command` — 10 categories |
 | `_policy-secrets.sh` | core | patterns + placeholder allowlist + gitleaks helper |
 | `_policy-destructive-sql.sh` | core | command + migration variants (2 shells, 1 core) |
 | `_policy-write-targets.sh` | core | write-target extraction |

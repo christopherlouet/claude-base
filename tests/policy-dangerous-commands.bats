@@ -598,6 +598,140 @@ assert_allow() {
     assert_allow
 }
 
+# --- Category 10: forced push --------------------------------------------------
+# The native deny rules are prefixes: they see the flag only right after `push`
+# or `push origin`. Measured 2026-12-23, `git push origin main --force`, a
+# trailing `-f` and `+main` passed both layers.
+
+@test "policy-dc: denies a forced push wherever the flag sits" {
+    local c
+    for c in 'git push --force' 'git push origin main --force' 'git push origin main -f' \
+             'git push -uf origin main' 'git push -fu origin main' \
+             'git push origin +main' 'git push origin +HEAD:main' 'git push origin "+main"' \
+             "git push origin '+refs/heads/*:refs/heads/*'" 'git push "--force" origin main' \
+             'git -C /tmp/r push origin main --force' 'git -C "/tmp/my repo" push origin main --force' \
+             'git -c push.default=current push -f' '/usr/bin/git push origin main -f' \
+             'git push --force-with-lease origin +main'; do
+        run_policy "$c"
+        [ "$status" -eq 1 ] || { echo "allowed: $c" >&2; return 1; }
+        [[ "$output" == *"force-with-lease"* ]] || { echo "no way out given: $c" >&2; return 1; }
+    done
+}
+
+@test "policy-dc: denies a forced push inside a longer command" {
+    local c
+    for c in 'npm test && git push origin main --force' 'git fetch; git push origin main -f' \
+             'cd x && GIT_SSH=a git push origin main --force' 'if true; then git push origin main -f; fi' \
+             '(git push origin main --force)' 'out=$(git push origin main --force 2>&1)' \
+             'out="$(git push origin main --force 2>&1)"' 'git push origin main 2>&1 --force' \
+             $'git push origin main \\\n  --force' $'git fetch\ngit push origin main --force' \
+             'timeout 60 git push origin main --force' 'git push origin main --force | tail -3' \
+             'echo "don'"'"'t" && git push origin main --force'; do
+        run_policy "$c"
+        [ "$status" -eq 1 ] || { echo "allowed: $c" >&2; return 1; }
+    done
+}
+
+@test "policy-dc: a forced push is read as the shell reads it (substitutions, redirections, wrappers)" {
+    local c
+    for c in 'git push origin "$(git branch --show-current)" --force' \
+             'git push origin $(git branch --show-current) --force' 'git -C "$(pwd)" push --force' \
+             'git push origin "$(basename "$(pwd)")" -f' 'x=$((1+(2))); git push -f' \
+             'git push origin main --force>/dev/null' 'git push origin main --force>log 2>&1' \
+             'git push origin main &>log --force' 'git push origin main > log --force' \
+             'diff <(git a) <(git b); git push -f' 'f() { git push -f; }' \
+             'timeout -k 5 60 git push -f' 'nice -n 10 git push origin main --force' \
+             'env -u X git push -f' 'time -p git push --force' 'xargs git push --force' \
+             'setsid git push -f' '/usr/bin/env git push -f' 'A="x y" git push -f' \
+             'echo \"; git push origin main --force; echo "x"' "echo it\\'s; git push -f" \
+             "echo \$'it\\'s'; git push -f" 'git push --mirror origin' \
+             $'# note \\\ngit push -f' $'echo hi\\\\\ngit push -f' "# don't"$'\ngit push -f' \
+             $'cat > n.md <<EOF\nI don\'t know\nEOF\ngit push origin main --force' \
+             $'bash <<\'EOF\'\ngit push origin main --force\nEOF' \
+             $'case x in\n a) git push -f ;;\nesac' 'git push -o ci.skip -f' \
+             'git push --push-option=x origin +main' 'git push -ofoo origin main -f'; do
+        run_policy "$c"
+        [ "$status" -eq 1 ] || { echo "allowed: $c" >&2; return 1; }
+    done
+}
+
+@test "policy-dc: denies a forced push after a commit message, a heredoc or an unusual prefix" {
+    local c
+    for c in $'git commit -m "$(cat <<\'EOF\'\nfix: the "don\'t" case\nEOF\n)"\ngit push origin main --force' \
+             "git commit -m 'fix: 5\" disk' && git push origin main --force" \
+             'git commit -m "$(printf "%s" "it'"'"'s")" && git push -f' \
+             $'bash <<EOF\ngit push \\\n --force\nEOF' \
+             $'x=$((1<<4))\ngit push origin main \\\n --force' \
+             $'cat <<EOF; git push origin main \\\n --force\nx\nEOF' \
+             $'cat <<EOF\nx \\\nEOF\ngit push -f' \
+             $'cat <<EOF | bash\ngit push -f\nEOF' $'ssh h <<EOF\ngit push -f\nEOF' \
+             'git push $"--force"' 'git push origin `git branch --show-current` -f' \
+             'git push --mirro origin' 'function f { git push -f; }' \
+             'find . -exec git push -f \;' 'mise exec -- git push -f' 'A+=1 git push -f' \
+             'coproc git push -f' 'git --attr-source HEAD push -f' \
+             '"/opt/my tools/git" push origin main --force' 'git.exe push origin main --force'; do
+        run_policy "$c"
+        [ "$status" -eq 1 ] || { echo "allowed: $c" >&2; return 1; }
+    done
+}
+
+@test "policy-dc: allows text naming a forced push across lines, and flags of other commands" {
+    local c
+    for c in $'gh pr create --body "first line\ngit push origin main --force\nlast"' \
+             $'echo \'a\ngit push -f\nb\'' 'git push origin "$(git fetch --force)"' \
+             $'git commit -m "$(cat <<\'EOF\'\nfix: refuse git push --force anywhere\nEOF\n)"' \
+             $'gh pr create --body-file - <<\'EOF\'\n```\ngit push --force\n```\nEOF' \
+             'git push origin v`date +%Y`' 'git push origin `cat -f x`' \
+             'git push -o +x origin main' 'git push -uo -f origin main' 'git push --push-option -f' \
+             'git push --repo +x' 'git push --receive-pack -f origin' \
+             'git push origin main > f' 'git push origin main 2>-f' 'git log $(git push) -f' \
+             'x=$((1<<4))'$'\ngh pr create --body "a\ngit push -f\n"' 'grep -rn "git push -f" docs' $'git push origin main\nrm -f x' \
+             'timeout 60 git push origin main' 'git push origin "$b" --force-with-lease="$b:$(git rev-parse x)"'; do
+        run_policy "$c"
+        [ "$status" -eq 0 ] || { echo "blocked: $c -> $output" >&2; return 1; }
+    done
+}
+
+@test "policy-dc: denies a forced push in a raw JSON envelope (the no-jq fallback)" {
+    run_policy '{"tool_name":"Bash","tool_input":{"command":"git push origin main --force"}}'
+    assert_deny
+    run_policy '{"tool_name":"Bash","tool_input":{"command":"git fetch && git push origin main -f","description":"x"}}'
+    assert_deny
+    run_policy '{"tool_name":"Bash","tool_input":{"command":"git push origin \"+main\""}}'
+    assert_deny
+    run_policy "{\"tool_input\":{\"command\":\"git push origin '+main'\"}}"
+    assert_deny
+    run_policy '{"tool_input":{"command":"(git push origin main --force)"}}'
+    assert_deny
+    run_policy '{"tool_input":{"command":"git push origin main 2>&1 --force"}}'
+    assert_deny
+    run_policy '{"tool_input":{"command":"git push origin main \\\n\t--force"}}'
+    assert_deny
+    run_policy '{ "tool_input":{"command":"git push origin main -f"}}'
+    assert_deny
+    run_policy '{"tool_input":{"command":"git push origin main && rm -f x"}}'
+    assert_allow
+    run_policy '{"tool_name":"Bash","tool_input":{"command":"git push --force-with-lease origin fix/a-f"}}'
+    assert_allow
+}
+
+@test "policy-dc: allows a leased push, a plain push, and text that only names one" {
+    local c
+    for c in 'git push' 'git push -u origin feature/x' 'git push origin main' \
+             'git push --force-with-lease' 'git push origin fix/a --force-with-lease=fix/a:abc123' \
+             'git push --force-with-lease --force-if-includes origin fix/a' 'git push --no-force origin main' \
+             'git push origin feature/a+b' 'git push origin fix/x-f' 'git push --follow-tags' \
+             'git push -o ci.skip origin main' 'git push -ofoo origin main' \
+             'git push origin main && rm -f /tmp/x' 'git push origin main; tail -f log' \
+             'git push origin main # never --force' 'git stash push -f' 'git fetch --force origin' \
+             'git commit -m "never git push --force"' 'echo "run git push origin main --force"' \
+             'gh pr comment 1 --body "do not; git push --force"' "grep -rn 'git push --force' docs" \
+             'grep -rn push --force' $'cat > n.md <<EOF\nNote: `git push origin main --force` is refused\nEOF'; do
+        run_policy "$c"
+        [ "$status" -eq 0 ] || { echo "blocked: $c -> $output" >&2; return 1; }
+    done
+}
+
 @test "policy-dc: SKIP_NO_VERIFY_CHECK=1 disables only category 9" {
     run bash -c "SKIP_NO_VERIFY_CHECK=1; export SKIP_NO_VERIFY_CHECK; . '$POLICY'; validate_command 'git commit --no-verify -m x'"
     [ "$status" -eq 0 ]
