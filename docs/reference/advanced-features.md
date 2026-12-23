@@ -375,20 +375,29 @@ Recipe — try a plugin without committing to it:
 
 If after this trial the plugin is worth adopting, raise an issue or pull request against the relevant preset under [`.claude/presets/`](../../.claude/presets/) with the validation evidence (the marketplace-audit methodology under [`specs/marketplace-audit/`](../../specs/marketplace-audit/) describes the bar).
 
-## Scheduled Tasks (Cloud)
+## Cloud Scheduled Tasks (formerly Routines)
 
-Recurring jobs executed on Anthropic's cloud infrastructure. Useful for ongoing operational tasks without an active local session.
+A cloud scheduled task is a saved prompt, one or more repositories and a set of connectors, run on Anthropic's cloud infrastructure on a schedule, through an API call, or on a GitHub event. It runs with your laptop off. Claude Code renamed routines to cloud scheduled tasks in CLI 2.1.332; `/routines` still works as an alias of `/schedule`. Research preview, on Pro, Max, Ultra, Team and Enterprise plans.
 
-| Use case | Description |
-|-------------|-------------|
-| PR reviews | Automatic review of pull requests |
-| CI monitoring | Continuous monitoring of the CI pipeline |
-| Dependency audits | Periodic audit of dependencies |
-| Doc syncing | Documentation synchronization |
+| Task | What it does | Foundation equivalent |
+|---------|-------------|------------------|
+| PR reviews | Review every new PR | `/qa:qa-review` |
+| Periodic audit | Weekly security/quality audit | `/qa:qa-audit` |
+| Standup | Daily activity summary | `/ops:ops-standup` |
+| Dependency check | Audit dependencies every Monday | `/ops:ops-deps` |
 
-Configuration via `/tasks`, `/schedule` or the API. Requires a Pro/Max/Team/Enterprise plan.
+Create and manage them with `/schedule` (`/schedule list`, `update`, `run`) or at [claude.ai/code/routines](https://claude.ai/code/routines). `/tasks` does not configure them: it lists the current session's background work.
 
-See also **Routines** (section above) for more complex automated workflows combining prompts, repos and connectors.
+Which scheduler to use ([official comparison](https://code.claude.com/docs/en/scheduled-tasks#compare-scheduling-options)):
+
+| | Cloud task | Desktop task | `/loop` |
+|---|---|---|---|
+| Machine on | not needed | needed | needed |
+| Open session | not needed | not needed | needed |
+| Files | a fresh clone | your local files | your local files |
+| Minimum interval | 1 hour | 1 minute (1 hour in the forms) | 1 minute |
+
+A cloud session works on a fresh clone and does not see your personal `~/.claude/`. **The foundation's guards may not run there.** The hooks and the `deny`/`ask` rules of the repository's `.claude/settings.json` load only when the session started with one repository and none was added since. They never load in a thread of a claude.ai project or in a Claude Tag session. The repository's `allow` rules are not applied on Anthropic-hosted environments ([what carries over](https://code.claude.com/docs/en/cloud-environments#what-carries-over-from-your-setup)).
 
 ## Computer Use
 
@@ -396,54 +405,43 @@ Direct integration in Claude Code (Pro/Max). Allows opening files, launching dev
 
 Useful for: visual tests, UI interactions, workflows requiring a browser or emulator.
 
-## Routines (CLI 2.1.108+)
-
-Routines are automated workflows that run on Anthropic's cloud infrastructure. A routine combines a prompt, one or more repos, and connectors into a single configuration executable on schedule, via API, or on a GitHub event.
-
-| Property | Description |
-|-----------|-------------|
-| Prompt | The instructions to execute |
-| Repos | One or more target repositories |
-| Connectors | MCP servers, GitHub events, API triggers |
-| Execution | Anthropic cloud — runs even with laptop turned off |
-
-Use cases with the foundation:
-
-| Routine | Description | Foundation equivalent |
-|---------|-------------|------------------|
-| Automatic PR reviews | Review every new PR | `/qa:qa-review` in cloud version |
-| Periodic audit | Weekly security/quality audit | `/qa:qa-audit` in scheduled version |
-| Automatic standup | Daily activity summary | `/ops:ops-standup` in cloud version |
-| Dependency check | Audit deps every Monday | `/ops:ops-deps` in scheduled version |
-
-Configuration via the Anthropic console or `/schedule`. Requires a Pro/Max/Team/Enterprise plan.
-
 ## Self-hosted environments (public beta, CLI 2.1.224+)
 
-The cloud features above run on Anthropic's infrastructure. `claude self-hosted-runner` turns your own machines or containers into that compute layer instead: sessions started from web, mobile, desktop or a routine execute **inside your network**, next to internal services, toolchains and security controls.
+The cloud features above run on Anthropic's infrastructure. `claude self-hosted-runner` turns your own machines or containers into that compute layer instead: sessions started from web, mobile, desktop or a cloud scheduled task execute **inside your network**, next to internal services, toolchains and security controls.
 
 | Mode | Behaviour |
 |------|-----------|
 | Fixed | A set number of runners stays up; sessions are distributed across them |
 | On-demand | A runner spins up when work is queued and shuts down when finished |
 
-Public beta since 2026-08-06, on Claude Team and Enterprise plans. Relevant to this foundation when a project cannot send its repo to hosted compute: the hooks, skills and guards all run unchanged on a self-hosted runner, since it is the same CLI on different hardware.
+Public beta since 2026-08-06, on Claude Team and Enterprise plans. Relevant to this foundation when a project cannot send its repo to hosted compute: it is the same CLI on different hardware. The repository's hooks and rules are not guaranteed there either: with several repositories at most one `.claude/settings.json` takes effect, and none does in a claude.ai project thread. Put the guards you rely on in `~/.claude/` on the runner host, which every session starts from ([details](https://code.claude.com/docs/en/self-hosted-environments-configuration)).
 
-## Cloud review: /code-review ultra (CLI 2.1.111+)
+## Code review: /code-review
 
-A cloud command that delegates a review to parallel agents on Anthropic's infrastructure.
+The native `/code-review` finds correctness bugs in a change. In a terminal it runs as a background sub-agent, so it does not fill the conversation. `/review` is an alias.
 
-| Command | Description | When to use |
-|----------|-------------|----------------|
-| `/code-review ultra` | Parallel multi-agent review in cloud | Large PRs, in-depth reviews |
+| To review | Type |
+|----------|-------------|
+| The current branch and uncommitted changes | `/code-review` |
+| A pull request | `/code-review 1234` |
+| A path, or a range | `/code-review src/auth`, `/code-review main...my-feature` |
+| A branch and those it is stacked on (CLI 2.1.352+) | `/code-review --stack` |
 
-`/code-review ultra` launches several agents in parallel for a more exhaustive review than local `/qa:qa-review`. Ideal for PRs of more than 500 lines. With no argument it bundles the current local branch and needs no GitHub remote; `/code-review ultra <PR#>` targets a GitHub PR. `/ultrareview` still works as a **deprecated alias** for the same command.
+- **Scope**: since CLI 2.1.328, on most models, it reports only bugs and `CLAUDE.md` violations. Reuse, simplification and efficiency cleanups moved to `/simplify`.
+- **Hidden findings**: below `max` effort, on Fable and Opus 5.5 or later, nits and bugs that predate the change are left out, unless they concern security or break a `REVIEW.md` rule. `--include-nits` and `--include-pre-existing` show them (CLI 2.1.339+), so a clean result does not mean there were none.
+- **Effort**: `low` reports the surest findings, `medium` to `max` widen the search. With no level typed, the review reuses the last one you typed, even in an earlier session.
+- **`--fix`** applies the findings to the working tree. A background review edits outside the session's checkpoints, so `/rewind` does not undo all of it: commit first, and revert with git. `--comment` posts the findings on the pull request.
+- **`REVIEW.md`** at the repository root holds rules for reviews only (CLI 2.1.333+; subdirectories since 2.1.334). It is read from the **default branch**, as of the last fetch, so a change to it has no effect until it is merged. Keep rules that apply to all work in `CLAUDE.md`, which reviews follow too.
+
+The foundation's `/qa:qa-loop` adds the audit score and the fix loop on top. See [the official page](https://code.claude.com/docs/en/code-review-local).
+
+### Cloud review: /code-review ultra
+
+`/code-review ultra` runs a deeper multi-agent review in the cloud. With no argument it bundles the current local branch and needs no GitHub remote; `/code-review ultra <PR#>` targets a GitHub PR. `/ultrareview` is a deprecated alias.
+
+**It is billed separately from the plan**: 3 one-time free runs on Pro, Max and Ultra, none on Team or Enterprise, then usage credits, typically $5 to $25 per review ([pricing](https://code.claude.com/docs/en/ultrareview#pricing-and-free-runs)). Keep it for a large or risky change, and use the local review otherwise.
 
 > **`/ultraplan` was removed in CLI 2.1.222** (2026-08). The cloud-planning half of this pair no longer exists; there is no drop-in replacement. For large features, plan locally with `/work:work-plan` (or the `Plan` agent) — the foundation's Explore → Specify → Plan chain never depended on the cloud editor.
-
-### Local /code-review --fix (CLI 2.1.152+)
-
-The local `/code-review` flow gained `--fix`: review findings are **applied automatically to the working tree** instead of only being reported. Combine with the foundation's `qa-loop` (audit + iterative fix to score 90) for a tight local loop, or `--comment` to post findings as inline PR comments. The same release added native **skill management** (list/enable skills from within Claude Code) — complementary to the foundation's `writing-skills` / `base-maintenance` conventions.
 
 > **Rate limits**: Anthropic **doubled Claude Code rate limits** (May 2026) for developers, startups and enterprises — fewer throttling interruptions on agentic/parallel workloads.
 
@@ -511,9 +509,26 @@ Run a prompt or command at regular intervals:
 /loop "check CI status"                     # auto-paced by Claude (CLI 2.1.101+)
 ```
 
-Alias: `/proactive` (CLI 2.1.105+). Without an interval, Claude auto-determines the optimal frequency.
+Alias: `/proactive` (CLI 2.1.105+). A bare `/loop` runs a built-in maintenance prompt, or your own `.claude/loop.md` if there is one.
 
-Wakeup control: `Esc` cancels pending wakeups (CLI 2.1.113+), a "Claude resuming /loop wakeup" message confirms restart at each tick.
+| | Fixed interval (`/loop 5m …`) | Self-paced (`/loop …`) |
+|---|---|---|
+| Stops when | you ask Claude to cancel it; `Esc` does **not** stop it | you press `Esc` on an empty prompt, or a turn ends without planning the next one (CLI 2.1.319+) |
+| Longest life | 30 days (7 before CLI 2.1.330) | 30 days |
+
+Both need the session to stay open. For work that must outlive it, use a [cloud scheduled task](#cloud-scheduled-tasks-formerly-routines).
+
+Since CLI 2.1.325, a loop or a scheduled task asks before it runs a skill that declares `allowed-tools` or hooks. To run it unattended, add `Skill(name)` to `permissions.allow`.
+
+## `/status`: what Claude Code is ignoring
+
+`/status` shows the version, model and account. It also names configuration that is silently not applied, which makes it the first place to look when a hook, skill or agent does nothing:
+
+- agent, skill, command and output style files that failed to load, permission settings that are ignored, and hook matchers that never match (CLI 2.1.327+);
+- project skills, commands and agents not loaded because their frontmatter is over 64 KB (CLI 2.1.340+);
+- a `MEMORY.md` over its load limit, 200 lines or 25 KB (CLI 2.1.354+).
+
+`claude-base doctor` covers the other side: known faults in the foundation's hook setup, and security guards that differ from the current version. It does not compare every file; `claude-base update` refreshes them.
 
 ## Monitor Tool (CLI 2.1.98+)
 
