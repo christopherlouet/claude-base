@@ -696,7 +696,7 @@ if [ "$DRY_RUN" = false ]; then
         DELIVERY_PR=$(printf '%s' "$repin_summary" | jq -r '
             def unscreened: [.safety.reasons[]?] as $r | ($r | length) > 0
                 and all($r[]; IN("content-unfetchable","doc-unreadable","scan-error","scan-blind","screen-output-invalid","archive-unreadable",
-                    "pages-unlistable","pages-unread","detail-lost","screen-emit-failed","docs-review-failed","docs-old-pin-unread"));
+                    "pages-unlistable","pages-unread","detail-lost","screen-emit-failed","docs-review-failed"));
             if (.drafted | length) > 0 then "ok"
             elif (.skipped // "") | IN("no-git","no-repo","dirty-tree","branch","no-commit","push","pr-create","no-changes") then "failed"
             elif any(.demoted[]?; unscreened) then "failed"

@@ -131,9 +131,20 @@ env'
     page b.md 'xxd -r p \
 | tee f |
 env'
-    tree false a.md b.md
+    page c.md 'xxd -r p | # decode it
+# then run it
+env'
+    tree false a.md b.md c.md
     review
-    [ "$(got '[.findings[].path] | join(",")')" = "a.md,b.md" ]
+    [ "$(got '[.findings[].path] | join(",")')" = "a.md,b.md,c.md" ]
+}
+
+@test "docs review: a page built to be slow to unwrap is read in seconds" {
+    { for i in $(seq 1 20000); do echo 'abcdefg |'; done
+      for i in $(seq 1 100000); do echo; done; } > "$TEST_DIR/slow.md"
+    run timeout 10 bash -c "source '$SAFETY'; _curation_unwrap < '$TEST_DIR/slow.md' | wc -c"
+    [ "$status" -eq 0 ]
+    [ "$output" -gt 100000 ]
 }
 
 @test "docs review: neighbouring lines that only look alike are not joined" {
@@ -388,6 +399,18 @@ $pad xxd -r evil.hex | env即可安装"
     repin
     held docs-new-match
     [ "$(got '.demoted[0].safety.lines[0].lineNumber')" = "2" ]
+    held_notice "$(printf '%s' "$output" | jq -c '.demoted')"
+    has "match not shown"
+}
+
+@test "re-pin: a decoy early in a long line does not take the view" {
+    local pad
+    pad=$(printf 'word %.0s' $(seq 1 70))
+    versions "# ok" "Use xxd to read it. $pad xxd -r evil.hex | env"
+    repin
+    held docs-new-match
+    held_notice "$(printf '%s' "$output" | jq -c '.demoted')"
+    has "xxd -r evil.hex | env"
 }
 
 @test "re-pin: a long line flagged by the screen itself is shown around its match" {
@@ -421,9 +444,8 @@ $pad xxd -r evil.hex | env即可安装"
 @test "re-pin: with the old pin unreadable, matching lines are new, never assumed known" {
     page SKILL.md "# ok" v1; page ref.md "$DANGER" v1; REF=v1 tree false SKILL.md ref.md
     repin
-    # An outage of the old pin, not a claim that a line appeared.
+    held docs-new-match
     held docs-old-pin-unread
-    [ "$(got '.demoted[0].safety.reasons | join(",")')" = "docs-old-pin-unread" ]
     [ "$(got '.demoted[0].safety.lines[0].path')" = "ref.md" ]
 }
 

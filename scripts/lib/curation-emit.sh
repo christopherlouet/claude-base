@@ -188,9 +188,10 @@ _EMIT_JQ_DEFS='
     # A cut line shows the text around the match, and says how much is left out:
     # a vendor could otherwise pad a line until the dangerous part is off view.
     def excerpt: (.lineLength // (.line | length)) as $len | (.matchAt // 0) as $at
-        | (if $at > 40 then $at - 40 else 0 end) as $from
+        | (if $at > 160 then $at - 160 else 0 end) as $from
         | if $len <= 200 then .line | quoted(200)
-          else (.line[$from:$from + 200] | quoted(200)) + " (cut, \($len) characters: read it in the file)" end;
+          else (.line[$from:$from + 200] | quoted(200)) + " (cut, \($len) characters"
+             + (if .matchAt == null then ", match not shown" else "" end) + ": read it in the file)" end;
     def shared: ([.[] | select(length > 0)] | length) as $k | [(60 / ([$k, 1] | max) | floor), 1] | max;
     def lines($per; $total): (.[0:$per][]
             | "- " + ("\(.path):\(.lineNumber // "wrapped")" | quoted(160)) + " \(.category): " + excerpt),
@@ -217,7 +218,7 @@ render_held_repins() {
     [ "$(printf '%s' "$1" | jq 'length' 2>/dev/null || echo 0)" -gt 0 ] 2>/dev/null || return 0
     printf '\n## Re-pins held back\n\n'
     # shellcheck disable=SC2016  # Markdown code spans, not shell
-    printf 'The new version was not proposed in a PR. Read the reason, then either re-pin by hand (registry and presets, same ref) or leave the pin where it is. `docs-new-match` means that a dangerous-looking line appeared in a Markdown page since the pin in place. To list every matching line of a version: `bash scripts/lib/curation-safety.sh --docs <owner/repo> <ref>`.\n'
+    printf 'The new version was not proposed in a PR. Read the reason, then either re-pin by hand (registry and presets, same ref) or leave the pin where it is. `docs-new-match` means that a dangerous-looking line appeared in a Markdown page since the pin in place; with `docs-old-pin-unread`, that pin could not be read in full and the line may have been there already. To list every matching line of a version: `bash scripts/lib/curation-safety.sh --docs <owner/repo> <ref>`.\n'
     printf '%s' "$1" | jq -r "$_EMIT_JQ_DEFS"'
         (map(.safety.lines // []) | shared) as $per
         | .[] | "\n**\(.subject)** \(.pinnedRef | quoted(80)) → \(.currentRef | quoted(80)): \((.safety.reasons // []) | join(", "))\n",
@@ -235,8 +236,8 @@ _repin_hold() {
         $f + {safety: {repo, ref, verdict, reasons, findingsTotal: (.findingsTotal // 0),
               linesTotal: (.findingsTotal // 0),
               lines: [(.findings // [])[0:5][] | {path: .path[0:160], category, lineNumber}
-                  + ((.matchAt // 0) as $at | (if $at > 40 then $at - 40 else 0 end) as $from
-                     | {line: .line[$from:$from + 200], lineLength: (.lineLength // (.line | length))})]}}'
+                  + (.matchAt as $at | (if ($at // 0) > 160 then $at - 160 else 0 end) as $from
+                     | {line: .line[$from:$from + 200], matchAt: (if $at == null then null else $at - $from end), lineLength: (.lineLength // (.line | length))})]}}'
     } | jq -cs '.[0] + [.[1]]'
 }
 
@@ -262,13 +263,9 @@ _repin_docs_gate() {
         if ! printf '%s' "$lines" | jq -e 'type == "array"' >/dev/null 2>&1; then
             hold+=("docs-review-failed"); lines='[]'
         elif [ "$lines" != "[]" ]; then
-            # Without the whole old pin these lines may all be known: say that it
-            # could not be read, not that they appeared.
-            if [ "$(printf '%s' "$old" | jq '.gaps | length')" = "0" ]; then
-                hold+=("docs-new-match")
-            else
-                hold+=("docs-old-pin-unread")
-            fi
+            # Without the whole old pin some of these lines may be known: say both.
+            hold+=("docs-new-match")
+            [ "$(printf '%s' "$old" | jq '.gaps | length')" = "0" ] || hold+=("docs-old-pin-unread")
         fi
     fi
     printf '%s\n%s' "$lines" "$new" \

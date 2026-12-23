@@ -376,13 +376,14 @@ _curation_scan_findings() {
                 index(":") as $a | (.[0:$a] | tonumber) as $n | .[$a + 1:] as $l
                 | {path:$p, category:$c, pattern:$i, line:$l[0:$w]}
                 | if ($l | length) > $w then . + {lineTruncated:true} else . end
-                # Where the match starts, so that a display cut can show it. Not
+                # Where the match ENDS, so that a display cut can show it: a pattern
+                # starts at the first tool name on the line, maybe a decoy. Not
                 # looked for past 2000 characters: the engine could take minutes.
                 | (if ($l | length) > 160 and ($l | length) <= 2000
-                   then (try ([$l | match($re; "i").offset] | first) catch null) else null end) as $at
+                   then (try ([$l | match($re; "i") | .offset + .length] | first) catch null) else null end) as $at
                 # `first` of an array: jq and grep can disagree on a match, and no
                 # offset must mean "unknown", never drop the finding.
-                | (if ($l | length) > $w and ($at // 0) > 40 then $at - 40 else 0 end) as $from
+                | (if ($l | length) > $w and ($at // 0) > 160 then $at - 160 else 0 end) as $from
                 | .line = $l[$from:$from + $w]
                 | if ($l | length) > $w then . + {lineLength:($l | length)} else . end
                 | if $at != null then . + {matchAt:($at - $from)} else . end
@@ -1313,13 +1314,21 @@ _curation_unwrap() {
         function strip(s) { sub(/^[ \t]*([>*+-][ \t]+|#+[ \t]+)*/, "", s); return s }
         {
             sub(/\r$/, "")
-            # After a pipe the shell skips blank lines, and a line that starts with
-            # a pipe is a table row only when no command is waiting for its end.
-            if (cmd != "" && !(cmd ~ /\|[ \t]*$/ && strip($0) ~ /^[ \t>]*$/)) {
-                cmd = cmd " " strip($0)
-                if (!goes_on($0, 1)) { print cmd; cmd = "" }
-            } else if (cmd == "" && goes_on($0, 0)) cmd = $0
-            if (cmd != "") sub(/\\[ \t]*$/, "", cmd)
+            # After a pipe the shell skips blank and comment lines, and a line that
+            # starts with a pipe is a table row only when no command is pending. A
+            # rebuilt command stops at 4000 characters, or a page of pipes would
+            # take minutes.
+            if (!(cmd != "" && piped && $0 ~ /^[ \t>]*(#.*)?$/)) {
+                pending = (cmd != "")
+                if (pending || goes_on($0, 0)) {
+                    more = goes_on($0, pending)
+                    part = pending ? strip($0) : $0
+                    piped = (part !~ /\\[ \t]*$/)
+                    if (more) { sub(/\\[ \t]*$/, "", part); sub(/\|[ \t]+#.*$/, "|", part) }
+                    cmd = pending ? cmd " " part : part
+                    if (!more || length(cmd) > 4000) { print cmd; cmd = "" }
+                }
+            }
             if (tail != "") print tail " " substr(strip($0), 1, 80)
             tail = ""
             low = tolower($0); at = 0; rest = low; base = 0
@@ -1331,7 +1340,7 @@ _curation_unwrap() {
         }
         END { if (cmd != "") print cmd }
         function goes_on(s, pending) {
-            return s ~ /\\[ \t]*$/ || (s ~ /\|[ \t]*$/ && (pending || s !~ /^[ \t>]*\|/))
+            return s ~ /\\[ \t]*$/ || (s ~ /\|[ \t]*([ \t]#.*)?$/ && (pending || s !~ /^[ \t>]*\|/))
         }
     '
 }
