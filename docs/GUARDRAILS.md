@@ -61,8 +61,8 @@ The three Bash safety guards are therefore wired on `PreSkillShellCommand` as we
 `.claude/settings.json` also ships native `permissions.deny` rules. They are a real refusal — not
 a hook — and they cover things no foundation hook does: `git reset --hard`, `git clean -fdx`,
 `git push --force`. Keep them. They are prefixes, though: the push rules need the flag right after
-`push` or `push origin`. The command validator refuses the rest: `-f`, `--force` or a `+ref`
-wherever it sits in a `git push` (`--force-with-lease` passes). A push hidden in `bash -c "…"`, an
+`push` or `push origin`. The command validator refuses the rest: `-f`, `--force`, `--mirror` or a `+ref`
+wherever it sits in a `git push` (`--force-with-lease` passes). A push hidden in `bash -c "…"`, backticks, an
 alias or a variable still gets through. On the hosting side, a protected branch is what refuses
 every form.
 

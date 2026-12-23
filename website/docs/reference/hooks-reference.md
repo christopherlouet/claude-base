@@ -222,7 +222,7 @@ Migration path: existing projects must run `claude-base update -f --all <project
 | `SKIP_COUNTS_SYNC=1` | Disable the git pre-commit counts self-heal (`.husky/pre-commit`) |
 | `SKIP_PREFLIGHT=1` | Skip the git pre-push foundation gates (`.husky/pre-push` → `scripts/preflight.sh`) |
 | `SKIP_COMMAND_VALIDATOR=1` | Disable ALL command security validation (every category) |
-| `SKIP_NO_VERIFY_CHECK=1` | Disable ONLY the `git --no-verify`/`-n` gate-bypass block (keeps the other 8 categories active) |
+| `SKIP_NO_VERIFY_CHECK=1` | Disable ONLY the `git --no-verify`/`-n` gate-bypass block (keeps the other 9 categories active) |
 | `SKIP_CONFIG_PROTECTION=1` | Disable the linter/formatter config-protection hook |
 | `SKIP_LESSONS_BUDGET_GUARD=1` | Disable the lessons budget guard (an over-budget growth of `~/.claude/rules/lessons.md`) |
 | `SKIP_SECRET_SCAN=1` | Disable the built-in hardcoded-secret scan (`scripts/hooks/secret-scan.sh`) |

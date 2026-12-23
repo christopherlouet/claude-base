@@ -159,54 +159,108 @@ _pq_advance() {
 }
 
 # _forced_push <command>
-# Return 0 when a `git push` in command position carries -f, --force or a
-# +refspec, wherever it sits. Each word is read on its own, so --force-with-lease
-# and a branch named a+b pass. A quoted string that holds a space is text (a PR
-# body, a grep pattern) and is blanked before the split, unless it runs a
-# command itself ("$(…)"). In an option cluster, what follows `o` is its value.
-# Backticks do not open a command here: in agent commands they are Markdown in a
+# Return 0 when a `git push` in command position carries -f, --force, --mirror
+# or a +refspec, wherever it sits. The command is read character by character,
+# as the shell does (quotes, escapes, $(…), redirections, comments, heredocs):
+# a first version split it with regexes and a review got a forced push past it
+# in seven ways (2026-12-23). Text is not a command: a quoted PR body or grep
+# pattern naming one passes. A heredoc body may be a script (`bash <<EOF`), so
+# each of its lines is read as a command of its own.
+# In an option cluster, what follows `o` is its value.
+# Backticks do not open a command: in agent commands they are Markdown in a
 # heredoc (all 3 false blocks over 1,130 real push commands, 2026-12-23).
-# Out of scope, like the rest of this file: `bash -c "…"`, aliases, variables.
+# Out of scope: `bash -c "…"`, aliases, variables.
 _forced_push() {
   case "$1" in *git*push*) ;; *) return 1 ;; esac
+  # No shell command starts with {" : this is raw JSON, passed whole by a harness
+  # that could not parse it, with the command inside one quoted string. Match
+  # loosely there, an extra block beats a bypass.
+  case "$1" in
+    '{"'*)
+      grep -qE 'git[^;&|]*push[^;&|]*[[:space:]"](--force|--mirror|-[a-np-zA-Z0-9]*f[a-zA-Z0-9]*|\+[^[:space:]]+)([[:space:]"\\;&|>]|$)' <<<"$1"
+      [ $? -ne 1 ]; return $? ;;  # only "ran, no match" allows
+  esac
   # awk's exit status is the verdict: 3 = forced. Any other failure (awk missing)
   # must not read as "not forced", so only 0 allows.
+  # State per nesting level d: q quote, w word being read, has it started,
+  # W/N finished words of the current command, redir = next word is a file name.
   local +x rc=0
-  printf '%s\n' "$1" | awk '
-    function judge(seg,   w, n, i, t) {
-      n = split(seg, w, /[ \t]+/)
-      i = 1
-      while (i <= n && (w[i] == "" || w[i] ~ /^([A-Za-z_][A-Za-z0-9_]*=.*|[!{]|then|do|else|elif|if|while|until|time|command|exec|env|nohup|nice|timeout|[0-9]+[smh]?)$/)) i++
-      if (w[i] !~ /^(.*\/)?git$/) return
-      for (i++; i <= n && w[i] ~ /^-/; i++)
-        if (w[i] ~ /^(-C|-c|--git-dir|--work-tree|--namespace|--exec-path|--config-env)$/) i++
-      if (w[i] != "push") return
+  printf '%s\n' "$1" | LC_ALL=C awk '
+    BEGIN { d = 0; base = 0; hd = 0; hn = 0; body = 0 }
+    function judge(   i, n, t) {
+      n = N[d]; i = 1
+      while (i <= n && W[d, i] ~ /^([A-Za-z_][A-Za-z0-9_]*=.*|[!{]|then|do|else|elif|if|while|until)$/) i++
+      if (W[d, i] ~ /^([^ ]*\/)?(time|command|exec|env|nohup|nice|timeout|xargs|setsid|stdbuf)$/)
+        while (i <= n && W[d, i] !~ /^([^ ]*\/)?git$/) i++
+      if (i > n || W[d, i] !~ /^([^ ]*\/)?git$/) return
+      for (i++; i <= n && W[d, i] ~ /^-/; i++)
+        if (W[d, i] ~ /^(-C|-c|--git-dir|--work-tree|--namespace|--exec-path|--config-env)$/) i++
+      if (i > n || W[d, i] != "push") return
       for (i++; i <= n; i++) {
-        t = w[i]
-        if (t ~ /^#/) return
-        if (t == "--force" || t ~ /^-[a-np-zA-Z0-9]*f/ || t ~ /^\+./) forced = 1
+        t = W[d, i]
+        if (t ~ /^(-[a-np-zA-Z0-9]*o|--push-option|--repo|--receive-pack|--exec)$/ && t !~ /^-[a-np-zA-Z0-9]*f/) { i++; continue }
+        if (t == "--force" || t == "--mirror" || t ~ /^-[a-np-zA-Z0-9]*f/ || t ~ /^\+./) forced = 1
       }
     }
+    function endw() {
+      if (has[d]) { if (redir[d]) redir[d] = 0; else W[d, ++N[d]] = w[d] }
+      w[d] = ""; has[d] = 0
+    }
+    function endcmd() { endw(); judge(); N[d] = 0; redir[d] = 0 }
+    function open() { d++; q[d] = ""; w[d] = ""; has[d] = 0; N[d] = 0; redir[d] = 0 }
+    # Capped: no word that matters is longer, and appending without a bound made
+    # one 200 KB quoted string quadratic.
+    function add(c) { if (length(w[d]) < 300) w[d] = w[d] c; has[d] = 1 }
+    # Read one line; return 1 when a backslash continues it on the next.
+    function scan(line,   i, len, c, nx, t) {
+      len = length(line)
+      for (i = 1; i <= len; i++) {
+        c = substr(line, i, 1); nx = substr(line, i + 1, 1)
+        if (q[d] == "s") { if (c == "\047") q[d] = ""; else add(c); continue }
+        if (c == "\\") { if (i == len) return 1; add(nx); i++; continue }
+        if (q[d] == "a") { if (c == "\047") q[d] = ""; else add(c); continue }
+        if (c == "$" && nx == "(") { add("Q"); open(); i++; continue }
+        if (q[d] == "d") { if (c == "\"") q[d] = ""; else add(c); continue }
+        if (c == "$" && nx == "\047") { q[d] = "a"; has[d] = 1; i++; continue }
+        if (c == "\047") { q[d] = "s"; has[d] = 1; continue }
+        if (c == "\"") { q[d] = "d"; has[d] = 1; continue }
+        if (c == "#" && !has[d]) return 0
+        if (c == " " || c == "\t") { endw(); continue }
+        if (c == "<" || c == ">") {
+          if (w[d] ~ /^[0-9]*$/) { w[d] = ""; has[d] = 0 } else endw()
+          redir[d] = 1
+          t = substr(line, i)
+          if (!body && t !~ /^<<</ && match(t, /^<<-?[ \t]*[^ \t;|&<>()]+/)) {
+            t = substr(t, 1, RLENGTH); i += RLENGTH - 1
+            dash[++hn] = (t ~ /^<<-/); sub(/^<<-?[ \t]*/, "", t)
+            gsub(/["\047\\]/, "", t); delim[hn] = t; redir[d] = 0
+          } else if (match(t, /^[<>&|]+/)) i += RLENGTH - 1
+          continue
+        }
+        if (c == "(") {
+          if (has[d] && nx == ")") { i++; endcmd(); continue }
+          if (has[d] || redir[d]) add("Q"); else endcmd()
+          open(); continue
+        }
+        if (c == ")") { endcmd(); if (d > base) d--; continue }
+        if (c == "&" && nx == ">") { endw(); continue }
+        if (c == ";" || c == "|" || c == "&") { endcmd(); continue }
+        add(c)
+      }
+      return 0
+    }
+    function finish() { while (d > base) { endcmd(); d-- } }
     {
-      line = held $0; held = ""
-      if (line ~ /\\$/) { held = substr(line, 1, length(line) - 1) " "; next }
-      scan(line)
-    }
-    function scan(line,   out, q, n, seg, i) {
-      out = ""
-      while (match(line, /"[^"]*"|\047[^\047]*\047/)) {
-        q = substr(line, RSTART + 1, RLENGTH - 2)
-        if (q ~ /[ \t]/ && !(substr(line, RSTART, 1) == "\"" && index(q, "$("))) q = "Q"
-        out = out substr(line, 1, RSTART - 1) q
-        line = substr(line, RSTART + RLENGTH)
+      if (hd < hn) {
+        t = $0; if (dash[hd + 1]) sub(/^\t+/, "", t)
+        if (t == delim[hd + 1]) { hd++; next }
+        keep = base; base = d; body = 1; open(); scan($0); finish(); body = 0; base = keep
+        next
       }
-      out = out line
-      gsub(/[0-9]*>&[0-9-]*/, " ", out)
-      gsub(/&>/, ">", out)
-      n = split(out, seg, /[;|&()]/)
-      for (i = 1; i <= n; i++) judge(seg[i])
+      if (scan($0)) next
+      if (q[d] != "") add("\n"); else endcmd()
     }
-    END { if (held != "") scan(held); exit forced ? 3 : 0 }' || rc=$?
+    END { finish(); endcmd(); exit forced ? 3 : 0 }' || rc=$?
   [ "$rc" -ne 0 ]
 }
 
@@ -509,7 +563,7 @@ validate_command() {
   # === CATEGORY 10: Forced push ===
   # The native deny rules are prefixes and miss a flag placed after the branch.
   if _forced_push "$CMD_STRIPPED"; then
-    printf '%s\n' "BLOCKED: Forced push (-f, --force or +ref) can erase commits on the remote. Use --force-with-lease, or ask the user to run it."
+    printf '%s\n' "BLOCKED: Forced push (-f, --force, --mirror or +ref) can erase commits on the remote. Use --force-with-lease, or ask the user to run it."
     return 1
   fi
 

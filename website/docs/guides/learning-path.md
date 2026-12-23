@@ -941,7 +941,7 @@ SKIP_PRE_COMMIT_TESTS=1
 SKIP_PRE_PUSH_CI=1  # To bypass if CI is already failing
 ```
 
-**Command validator**: validates Bash commands against 9 risk categories: fork bombs, pipe-to-shell (`curl URL | sh`), disk destruction, privilege escalation, `git --no-verify` gate-bypass, etc.
+**Command validator**: validates Bash commands against 10 risk categories: fork bombs, pipe-to-shell (`curl URL | sh`), disk destruction, privilege escalation, `git --no-verify` gate-bypass, etc.
 
 ```bash
 SKIP_COMMAND_VALIDATOR=1  # To bypass (use with caution)
