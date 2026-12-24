@@ -70,10 +70,10 @@
       "url": "https://github.com/prisma/skills",
       "rationale": "Prisma ORM patterns, especially v7 (ESM-only, driver adapters)",
       "condition": "if using Prisma",
-      "pinnedRef": "92986ad575a33dfb0ed511d7d8a388598d34e2c0",
+      "pinnedRef": "2e495ae6e31ccd7cbca4433ef0a15b823653ca9a",
       "trustTrack": "authority",
       "provenance": "Prisma",
-      "lastVerified": "2026-12-23"
+      "lastVerified": "2026-12-24"
     },
     {
       "id": "shadcn-ui/ui (skills/shadcn)",
